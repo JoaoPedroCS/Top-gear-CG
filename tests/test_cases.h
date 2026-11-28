@@ -400,7 +400,26 @@ static void test_surfaces(void) {
     CHECK(grass_dx < road_dx);
 }
 
+/* ===== 2.5 Colisao com objetos na beira da pista ===== */
+static void test_roadside_collisions(void) {
+    boot(); g.sel_track = 0; start_green();
+    put_player(1022, -160, 300);
+    step(B_X, 0);
+    CHECK(g.speed < 200 && g.player_x >= -130 && g.player_x <= 130 && g.hit_cooldown > 0);
+
+    boot(); g.sel_track = 0; start_green();
+    put_player(1022, 0, 300);
+    step(B_X, 0);
+    CHECK(g.speed >= 300 && g.hit_cooldown == 0);
+
+    boot(); g.sel_track = 0; start_green();
+    put_player(3200, 170, 150);
+    step(B_X, 0);
+    CHECK(g.hit_cooldown == 0);
+}
+
 static void run_all(void) {
+    test_roadside_collisions();
     test_surfaces();
     test_slipstream();
     test_lateral_inertia();

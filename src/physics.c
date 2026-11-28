@@ -410,6 +410,22 @@ void game_update_race(uint32_t btn, uint32_t edge) {
         }
     }
 
+    /* Roadside props (trees & signs at x = +-158, every 64 units) */
+    if (g.hit_cooldown == 0 && (((g.player_z >> 4) & 63) < 10)) {
+        bool hit_left  = (g.player_x <= -140);
+        bool hit_right = (g.player_x >= 140) &&
+                         !(lap_u >= PIT_START_U - 256 && lap_u <= PIT_END_U);
+        if (hit_left || hit_right) {
+            g.speed >>= 1;
+            if (g.speed < 60) g.speed = 60;
+            g.player_x = hit_right ? 128 : -128;
+            g.lat_vel = 0;
+            g.hit_cooldown = 28;
+            trigger_bubble(2, 85);
+            riscplay_audio_sfx_noise(2, 160, 12);
+        }
+    }
+
     /* Rivals: smooth lane changes, fair rubber-banding, slipstream and collisions */
     bool drafting = false;
     for (int i = 0; i < g.num_rivals; i++) {
