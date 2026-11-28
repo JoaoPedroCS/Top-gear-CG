@@ -32,14 +32,14 @@ LAST_SYMBOLS: dict[str, int] = {}
 
 
 def find_compiler(explicit: str | None = None) -> str:
-    home = Path.home()
     candidates = [
         explicit,
         os.environ.get("CROSS_COMPILE"),
-        str(home / "Downloads/riscplay-studio/toolchain/bin/riscv-none-elf-"),
+        str(ROOT / "riscplay-studio/toolchain/bin/riscv-none-elf-"),
         str(ROOT / "toolchain/bin/riscv-none-elf-"),
         "riscv-none-elf-",
         "riscv64-unknown-elf-",
+        "riscv64-elf-",               # Arch Linux
         "riscv32-unknown-elf-",
     ]
     ext = ".exe" if os.name == "nt" else ""

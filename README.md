@@ -34,9 +34,22 @@ Top-gear-CG/
 ├── src/                   # Código-fonte C do jogo (alvo DRV32 / RV32I)
 ├── native/                # Camada X11 + PulseAudio isolada para Linux nativo
 ├── assets/                # Sprites PNG, atlas.json e manifest.json (77 de 128 assets do Studio)
+├── riscplay-studio/       # Cópia local (fora do Git): SDK, compilador web e emulador DRV32
 └── scripts/
-    └── build.py           # Recompila o entregável Riscplay em dist/
+    ├── build.py           # Recompila o entregável Riscplay em dist/
+    └── check.py           # Gate: RAM, assets, Studio idêntico e FPS nas 4 pistas
 ```
+
+## Riscplay Studio
+
+O `build.py` e o `check.py` esperam uma cópia do Studio em `riscplay-studio/`, na raiz do projeto. A pasta está no `.gitignore` (material de terceiros): quem clonar o repositório precisa colocá-la ali. Para abrir o editor web no PC:
+
+```bash
+cd riscplay-studio
+python3 server.py --cross-prefix riscv64-elf-   # ajuste o prefixo ao seu GCC
+```
+
+Abra o endereço completo exibido no terminal (com a chave após `#key=`) e importe `dist/topgear.riscplay.json`. Sem servidor, `riscplay-studio/Riscplay_Player.html` abre o `dist/topgear.json.prog`.
 
 ## Controles
 
@@ -57,7 +70,8 @@ Top-gear-CG/
 ```bash
 # 1. Entregável Riscplay (navegador / Studio / FPGA — requer GCC RV32I + Pillow)
 python3 scripts/build.py
-python3 scripts/check.py   # opcional: orçamento, Studio e FPS nas 4 pistas
+python3 scripts/check.py   # opcional: orçamento, Studio e FPS nas 4 pistas (requer Chrome/Chromium)
+#    No Arch Linux: sudo pacman -S riscv64-elf-gcc riscv64-elf-newlib python-pillow
 
 # 2. Executável nativo Linux (sem navegador — requer apenas gcc + libX11)
 python3 native/build_native.py

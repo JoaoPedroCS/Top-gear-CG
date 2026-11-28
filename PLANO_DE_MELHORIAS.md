@@ -19,7 +19,7 @@ Este plano complementa o `PROXIMOS_PASSOS.md`. Os 13 itens de lá continuam vale
 Observações:
 
 - O `build.py` mostra `20.520 bytes`, mas esse é só o `.bin`. O **BSS (2.636 B)** também ocupa RAM, e o `linker.ld` o conta no limite.
-- CPU e PPU foram medidas **apenas no emulador** (o `core.js` do Studio, cujo tempo de PPU é declaradamente aproximado), nas pistas USA e Brasil. **Japão, Itália e a FPGA real ainda não foram testados.**
+- CPU e PPU foram medidas **apenas no emulador** (o `riscplay-studio/dist/core.js`, cujo tempo de PPU é declaradamente aproximado), nas pistas USA e Brasil. **Japão, Itália e a FPGA real ainda não foram testados.**
 - Os 13 itens antigos somam ~7,9 KiB estimados e ~18 sprites. **Não cabem** sem a Fase 0.
 - A CPU não lê a SDRAM (só a PPU). Tabelas e dados do jogo precisam ficar nos 32 KiB.
 
@@ -95,7 +95,8 @@ Como há sincronismo vertical, passar do orçamento **derruba o FPS em degraus**
 
 - A meta de "pior caso ≤ 58 mil instruções" partia de um limite estimado errado (~70 mil): quadros com 83 mil quase sempre cabiam em 30 FPS. A métrica correta é o **tempo ocupado do quadro**, medido pelo `check.py`. A folga no pior caso é de **~4,3 ms (13%)**.
 - `__udivdi3`: 1.816 → 224 B, sem divergência em 19,6 milhões de casos, incluindo todos os operandos que o áudio pode gerar.
-- **Pendente:** teste na FPGA real e commit no Git (sem autor configurado).
+- **Pendente:** teste na FPGA real.
+- Revalidado com `riscv64-elf-gcc` 16.2.0 e o Studio local em `riscplay-studio/`: RAM 20.304 B (8.368 livres), 77 assets, pior quadro 28,8 ms.
 
 ---
 

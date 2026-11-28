@@ -20,6 +20,7 @@ Instruções objetivas para agentes que forem manter ou evoluir este projeto.
 - `src/udiv64.c` — `__udivdi3` compacta (224 B em vez de 1,8 KiB), usada pelo SDK de áudio. Correta para qualquer operando.
 - `scripts/build.py` — gera os atlas, compila `src/*.c` (RV32I), mostra a **RAM total (com BSS)** e gera `dist/topgear.riscplay.json`, `dist/topgear.json.prog` e `dist/topgear.html`.
 - `scripts/check.py` — **gate obrigatório** (ver abaixo).
+- `riscplay-studio/` — Riscplay Studio completo (cópia **local, no `.gitignore`**; material de terceiros, **não alterar nem commitar**): `server.py`/`asset_manager.py` (compilação e conversão de assets), `dist/core.js` (emulador DRV32 usado pelo `check.py`) e `sdk/` (idêntico aos arquivos do SDK em `src/`). Não precisa estar em `~/Downloads`.
 - `native/` — shim isolado (`console.h`, `platform_x11.c`, `audio_native.c`, `build_native.py`) que gera `dist/topgear-linux`.
 
 ## Regras importantes
@@ -33,6 +34,8 @@ Instruções objetivas para agentes que forem manter ou evoluir este projeto.
 5. **Limites de `draw_solid`:** nunca copie mais pixels do que o sprite sólido possui na SDRAM (ex.: `STRIPE_WHITE` = `16×4`, `HUD_PANEL` = `127×22` → use `draw_panel()` para altura > 22 px).
 
 ## Build e verificação
+Requisitos: Python 3 + Pillow, GCC RISC-V com multilib RV32I/ILP32 (`riscv-none-elf-`, `riscv64-unknown-elf-` ou `riscv64-elf-` no Arch) e Google Chrome/Chromium (só para o `check.py`).
+
 ```bash
 python3 scripts/build.py          # gera entregável Riscplay em dist/ (html, json.prog, riscplay.json)
 python3 scripts/check.py          # gate: RAM, assets, Studio idêntico, 3 voltas nas 4 pistas a 30 FPS

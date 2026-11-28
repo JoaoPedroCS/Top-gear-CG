@@ -7,8 +7,8 @@
   python3 scripts/check.py --compare-scenes DIR  # compara com a referência
   python3 scripts/check.py --no-bench            # pula as corridas
 
-Requer o Riscplay Studio em ~/Downloads/riscplay-studio e o google-chrome
-(usado apenas como motor JavaScript, em modo headless).
+Usa o Riscplay Studio versionado em riscplay-studio/ e requer o Google Chrome ou
+Chromium (apenas como motor JavaScript, em modo headless).
 """
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ import html as html_lib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -30,7 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build  # noqa: E402
 
 ROOT = build.ROOT
-STUDIO = Path.home() / "Downloads/riscplay-studio"
+STUDIO = ROOT / "riscplay-studio"
 MAX_ASSETS = 128
 TRACKS = ("USA", "Brasil", "Japao", "Italia")
 
@@ -189,6 +190,13 @@ def make_scenes() -> list[dict]:
     ]
 
 
+def find_chrome() -> str:
+    for name in ("google-chrome", "google-chrome-stable", "chromium"):
+        if shutil.which(name):
+            return name
+    raise RuntimeError("Google Chrome/Chromium não encontrado")
+
+
 def run_js(job: dict, package: list, offsets: dict, gaddr: int):
     core = (STUDIO / "dist/core.js").read_text(encoding="utf-8")
     core = re.sub(r"^export ", "", core, flags=re.M)
@@ -207,7 +215,7 @@ def run_js(job: dict, package: list, offsets: dict, gaddr: int):
         path = Path(tmp) / "run.html"
         path.write_text(page, encoding="utf-8")
         res = subprocess.run(
-            ["google-chrome", "--headless=new", "--disable-gpu", f"--user-data-dir={tmp}/profile",
+            [find_chrome(), "--headless=new", "--disable-gpu", f"--user-data-dir={tmp}/profile",
              "--dump-dom", path.as_uri()],
             capture_output=True, text=True, timeout=900)
     m = re.search(r'<pre id="out">(.*?)</pre>', res.stdout, re.S)
@@ -219,9 +227,11 @@ def run_js(job: dict, package: list, offsets: dict, gaddr: int):
     return out
 
 
-def studio_call(payload: dict) -> dict:
+def studio_call(payload: dict, prefix: str) -> dict:
+    # O server.py do Studio não conhece todo prefixo (ex.: riscv64-elf- do Arch).
     res = subprocess.run([sys.executable, str(STUDIO / "tests/compile_stdin.py")],
-                         input=json.dumps(payload), capture_output=True, text=True, cwd=STUDIO)
+                         input=json.dumps(payload), capture_output=True, text=True, cwd=STUDIO,
+                         env={**os.environ, "CROSS_COMPILE": prefix})
     return json.loads(res.stdout)
 
 
@@ -257,12 +267,12 @@ def main() -> int:
     if fw != bytes.fromhex(project["package"][0]["value"]):
         fails.append("dist/ não corresponde às fontes")
 
-    comp = studio_call({"files": project["files"]})
+    comp = studio_call({"files": project["files"]}, prefix)
     same = comp.get("ok") and bytes.fromhex(comp["hex"]) == fw
     print(f"Studio   compilação {'idêntica' if same else 'DIFERENTE/ERRO'}")
     if not same:
         fails.append("compilação do Studio: " + str(comp.get("error", "firmware diferente"))[:500])
-    conv = studio_call({"images": project["images"]})
+    conv = studio_call({"images": project["images"]}, prefix)
     key = lambda blocks: [(b["addr"], b["value"]) for b in blocks]
     same = conv.get("ok") and key(conv["blocks"]) == key(project["assetBlocks"])
     print(f"Studio   conversão de assets {'idêntica (endereços e pixels)' if same else 'DIFERENTE/ERRO'}")

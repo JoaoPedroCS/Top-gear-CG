@@ -4,3 +4,5 @@ __pycache__/
 *.bin
 *.o
 .DS_Store
+# Riscplay Studio (material de terceiros): cópia local, fora do Git
+/riscplay-studio/

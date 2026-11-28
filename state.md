@@ -1,8 +1,8 @@
-# Estado do trabalho — pausado em 27/11/2026
+# Estado do trabalho — 27/11/2026
 
 ## Onde parou
-- **Fase 0** do `PLANO_DE_MELHORIAS.md`: implementada e aprovada no emulador. Faltam o teste na FPGA e o commit.
-- **Fase 1: não iniciada** (o usuário pediu para parar). Nenhum código dela foi escrito.
+- **Fase 0** do `PLANO_DE_MELHORIAS.md`: implementada e aprovada no emulador. Falta o teste na FPGA.
+- **Sprint 1 da Fase 1: em andamento** (menu, pit, resultado, pausa).
 - Forma de trabalho pedida: executar fase por fase e **perguntar antes de passar à próxima**.
 
 ## Resultado da última verificação (`scripts/check.py`, emulador do Studio)
@@ -31,34 +31,18 @@
 - **Gate:** `scripts/check.py` (novo); `scripts/build.py` agora mostra a RAM total e gera os atlas.
 - **Outros:** `native/build_native.py` passou a copiar `atlas.h`. `AGENTS.md`, `README.md` e `PLANO_DE_MELHORIAS.md` foram atualizados.
 
-## Git
-- Branch atual: `melhorias` (criada a partir de `main`). **Nenhum commit novo.** Nada foi enviado ao remoto.
-- O Git não tem autor configurado, e ele não foi configurado pelo assistente.
-- **Índice (staging):** contém a linha de base, de antes da Fase 0. As mudanças da Fase 0 estão fora do índice (modificadas ou não rastreadas).
-- `dist/` não está rastreado.
-- Refs de restauração (apontam para árvores, não para commits):
-  - `refs/backup/linha-de-base`: estado antes da Fase 0.
-  - `refs/backup/indice-antes-fase0`: índice antigo, com os 109 arquivos de `topgear_riscplay_v2/` (já ausentes do disco) e o `README.md` que estava preparado.
-- Ocorrido: o primeiro backup do índice falhou por falta de autor, e o `git reset` rodou mesmo assim. O índice antigo foi recuperado (110 arquivos, nenhum objeto faltando) e preso na segunda ref.
-
-Para registrar as duas etapas separadas, fazer o primeiro commit **antes de qualquer `git add`**:
-
-```bash
-git config user.name "Seu Nome"
-git config user.email "seu@email"
-git commit -m "Linha de base antes da Fase 0"
-git add .gitignore AGENTS.md README.md PLANO_DE_MELHORIAS.md state.md assets scripts src native
-git commit -m "Fase 0: atlas, fonte, RAM/CPU e gate de verificação"
-```
+## Git e ambiente
+- Branch de trabalho: `melhorias`. A Fase 0 está no commit `v0`.
+- `riscplay-studio/` é uma cópia local no `.gitignore` (não commitar); `build.py` e `check.py` usam essa cópia.
+- Ambiente atual: Arch, `riscv64-elf-gcc` 16.2.0, Pillow 13, Google Chrome. Gate OK (RAM 20.304 B, pior quadro 28,8 ms).
+- Acordado: Sprint 1 e parar para perguntar; pit abastece andando; um commit por item, sem push.
 
 ## Pendências
 1. Testar `dist/topgear.json.prog` na **FPGA real**: FPS, linhas espelhadas da pista, atlas, cores e áudio. O tempo de PPU do emulador é aproximado.
-2. Fazer os commits acima.
 
 ## Para retomar
 ```bash
 python3 scripts/build.py     # gera dist/
 python3 scripts/check.py     # gate completo
 ```
-- As cenas de referência estão em `~/.cache/topgear-dev/fase0/ref` (fora do repositório). Comparar com `check.py --compare-scenes ~/.cache/topgear-dev/fase0/ref`. A Fase 1 muda telas de propósito, então será preciso gravar novas referências.
-- **Fase 1** (se aprovada): menu completo, pit stop do jogador e da IA, resultado com melhor volta, pausa e minimapa. Estimativa de ~3,9 KiB de RAM. Medir o desempenho com 5 rivais.
+- Cenas de referência anteriores ao Sprint 1: `~/.cache/topgear-dev/sprint1/ref` (fora do repositório).

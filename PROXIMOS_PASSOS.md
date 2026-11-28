@@ -17,7 +17,7 @@ Roadmap técnico ordenado por **impacto em jogabilidade**, mantendo como requisi
 
 > **Gate obrigatório após cada item concluído:**
 > 1. `python3 scripts/build.py` (firmware `< 28.672 bytes`, sprites `<= 128`, zero erros).
-> 2. Validar compilação byte-a-byte com o `server.py` do Riscplay Studio (`dirty: false`).
+> 2. Validar compilação byte-a-byte com o `riscplay-studio/server.py` (`dirty: false`).
 > 3. Validar execução no emulador DRV32 (`core.js`, `fault == null`, FPS estável).
 > 4. Testar os entregáveis de navegador (`dist/topgear.html`, `dist/topgear.riscplay.json`, `dist/topgear.json.prog`).
 > 5. Recompilar o executável nativo local (`python3 native/build_native.py`) sem alterar `src/` para o Linux.
