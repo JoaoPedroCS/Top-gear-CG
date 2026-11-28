@@ -37,10 +37,8 @@ static uint8_t  ROW_CLIP[MAX_ROWS + 1]; /* crest occlusion ceiling Y for props/r
 #define FL_STRIPE      1u               /* dark stripe phase */
 #define FL_START       2u               /* start/finish line */
 #define FL_PIT         4u               /* pit lane beside the road */
-#define FL_CURVE_R     8u               /* c_fp > 32 */
 #define FL_PIT_SHIFT   4                /* bits 4..6: pit ramp 1..4 (5 = ramp 4 + wall); start bit 4 = checker */
 #define FL_CHECK_START (1u << FL_PIT_SHIFT)
-#define FL_CURVE_L     128u             /* c_fp < -32 */
 static uint8_t  g_tables_ready = 0;
 
 /* Row whose distance best matches dz (binary search on the decreasing ROW_Z
@@ -284,7 +282,8 @@ static void draw_number(uint32_t fb, int32_t val, int32_t x, int32_t y, int digi
 }
 
 /* Original A-Z font (two 8x126 sheets, 14 glyphs each). Draws upper-case text,
-   '.', '!' and spaces; used by menus and overlays. 7 px advance, like digits. */
+   '.', '!' and spaces; used by menus and overlays. 7 px advance, like digits.
+   Accents are written before their letter: '\'' acute, '~' tilde, '^' circumflex. */
 #define FONT_ADV 7
 static void draw_text(uint32_t fb, const char *txt, int32_t x, int32_t y) {
     for (; *txt; txt++, x += FONT_ADV) {
@@ -294,7 +293,17 @@ static void draw_text(uint32_t fb, const char *txt, int32_t x, int32_t y) {
         else if (c >= '0' && c <= '9') { draw_sprite(fb, &DIG_SPR[c - '0'], x, y); continue; }
         else if (c == '.')             idx = 26;
         else if (c == '!')             idx = 27;
-        else continue;
+        else {
+            if (c == '\'' || c == '~' || c == '^') {
+                /* 8x4 mark above the next letter; no advance */
+                uint32_t off = (c == '\'') ? 0u : (c == '~') ? 8u : 16u;
+                uint32_t base = FONT_ACCENTS_ADDR + off, pal = FONT_ACCENTS_PALETTE_ADDR;
+                Sprite mark = { (base - 0x100000u) | ((base - pal) << 20), 32, 8, 4 };
+                draw_sprite(fb, &mark, x, y - 2);
+                x -= FONT_ADV;
+            }
+            continue;
+        }
         uint32_t base = FONT_A_ADDR, pal = FONT_A_PALETTE_ADDR;
         if (idx >= 14) { idx -= 14; base = FONT_B_ADDR; pal = FONT_B_PALETTE_ADDR; }
         /* each glyph is 8x9 = 72 px = 18 SDRAM words */
@@ -314,8 +323,8 @@ static void render_fps(uint32_t fb, int32_t x, int32_t y) {
     }
 }
 
-static const char *const CAR_NAMES[NUM_CARS] = { "CANNIBAL", "SIDEWINDER", "RAZOR", "WEASEL" };
-static const char *const TRACK_NAMES[NUM_TRACKS] = { "USA", "BRAZIL", "JAPAN", "ITALY" };
+static const char *const CAR_NAMES[NUM_CARS] = { "CANIBAL", "CASCAVEL", "NAVALHA", "DONINHA" };
+static const char *const TRACK_NAMES[NUM_TRACKS] = { "EUA", "BRASIL", "JAP~AO", "IT'ALIA" };
 
 /* ===== Title screen ===== */
 static void render_title(uint32_t fb) {
@@ -338,7 +347,7 @@ static void render_title(uint32_t fb) {
         (sp->grip  - 6) * 9,
         (8 - sp->fuel_burn) * 12
     };
-    static const char *const STAT_NAMES[4] = { "SPEED", "ACCEL", "GRIP", "FUEL" };
+    static const char *const STAT_NAMES[4] = { "VELOC", "ACEL.", "ADER.", "COMB." };
 
     draw_panel(fb, 14, 128, 110, 38);
     for (int i = 0; i < 4; i++) {
@@ -353,7 +362,7 @@ static void render_title(uint32_t fb) {
 
     /* Race setup: one row per option, the selected one is marked */
     draw_panel(fb, 132, 97, 174, 69);
-    static const char *const MENU_NAMES[MENU_ROWS] = { "CAR", "TRACK", "LAPS", "RIVALS", "ASSIST" };
+    static const char *const MENU_NAMES[MENU_ROWS] = { "CARRO", "PISTA", "VOLTAS", "RIVAIS", "FREIO" };
     for (int i = 0; i < MENU_ROWS; i++) {
         int32_t y = 103 + i * 12;
         if (i == g.menu_row)
@@ -365,12 +374,11 @@ static void render_title(uint32_t fb) {
     draw_text(fb, TRACK_NAMES[g.sel_track], 224, 115);
     draw_number(fb, g.total_laps, 200, 127, 1);
     draw_number(fb, g.num_rivals, 200, 139, 1);
-    draw_text(fb, g.assist ? "ON" : "OFF", 200, 151);
+    draw_text(fb, g.assist ? "AUTO" : "MANUAL", 200, 151);
 
     /* Blinking START prompt */
     if ((g.frame & 31u) < 22u) {
-        static const Sprite s_start = SPR(LBL_START);
-        draw_sprite(fb, &s_start, 114, 169);
+        draw_text(fb, "APERTE X PARA CORRER", 90, 169);
     }
 
     render_fps(fb, 294, 4);
@@ -410,7 +418,7 @@ static void render_hud_top(uint32_t fb) {
     draw_number(fb, g.pos, 28, 6, 1);
 
     draw_sprite(fb, &s_lap, 52, 6);
-    draw_number(fb, g.lap, 74, 6, 1);
+    draw_number(fb, g.lap, 90, 6, 1);
 
     int32_t kmh = ((int32_t)g.speed * 5) >> 3;
     draw_number(fb, kmh, 112, 6, 3);
@@ -435,7 +443,6 @@ static void render_hud_top(uint32_t fb) {
 
 /* HUD parts that overlap the road: drawn after the scene */
 static void render_hud_side(uint32_t fb) {
-    static const Sprite s_pit = SPR(LBL_PIT);
     static const Sprite s_fg  = SPR(FUEL_GAUGE);
 
     /* Fuel gauge (empties top-to-bottom from F to E) */
@@ -447,7 +454,7 @@ static void render_hud_side(uint32_t fb) {
     }
 
     if ((g.fuel < FUEL_WARN || g.in_pit) && (g.frame & 15u) < 10u) {
-        draw_sprite(fb, &s_pit, 272, 148);
+        draw_text(fb, "BOX!", 274, 148);
     }
 
     render_fps(fb, 294, 24);
@@ -465,7 +472,7 @@ static void render_warning(uint32_t fb) {
     if (g.warn_level == 2 && (g.frame & 4u) == 0) {
         draw_red(fb, 126, 48, 48, 6);
         draw_red(fb, 126, 54, 48, 6);
-        draw_text(fb, "BRAKE", 133, 49);
+        draw_text(fb, "FREIE!", 129, 49);
     }
 }
 
@@ -488,8 +495,7 @@ static void render_countdown(uint32_t fb) {
 static void render_finish_overlay(uint32_t fb) {
     draw_panel(fb, 94, 46, 132, 48);
     if (g.finish_pos == 1) {
-        static const Sprite s_win = SPR(LBL_WIN);
-        draw_sprite(fb, &s_win, 138, 54);
+        draw_text(fb, "VIT'ORIA!", 132, 54);
     } else {
         static const Sprite s_pos = SPR(LBL_POS);
         draw_sprite(fb, &s_pos, 136, 54);
@@ -522,9 +528,9 @@ static void draw_options(uint32_t fb, const char *const *names, int n, int sel,
 
 /* ===== Result table (full screen: no road to draw behind it) ===== */
 static void render_results(uint32_t fb) {
-    static const char *const OPTIONS[2] = { "RESTART", "MENU" };
+    static const char *const OPTIONS[2] = { "REINICIAR", "MENU" };
     set_backgound(fb, 0x02);
-    draw_text(fb, "RACE RESULTS", 118, 6);
+    draw_text(fb, "RESULTADO", 128, 6);
 
     int n = g.num_rivals + 1;
     int32_t y = 20;
@@ -537,12 +543,12 @@ static void render_results(uint32_t fb) {
             draw_red(fb, 52, y + 3, 4, 9);
         draw_number(fb, i + 1, 62, y + 3, 1);
         draw_sprite(fb, &CAR_TIER[car][TIER_FAR], 78, y);
-        draw_text(fb, you ? "YOU" : CAR_NAMES[car], 112, y + 3);
+        draw_text(fb, you ? "VOC^E" : CAR_NAMES[car], 112, y + 3);
         draw_time(fb, you ? g.race_time_cs : g.rivals[id].finish_cs, 226, y + 3);
     }
 
-    draw_text(fb, "BEST LAP", 98, 134);
-    draw_time(fb, g.best_lap_cs, 188, 134);
+    draw_text(fb, "MELHOR VOLTA", 90, 134);
+    draw_time(fb, g.best_lap_cs, 194, 134);
     draw_options(fb, OPTIONS, 2, g.menu_sel, 136, 152);
 
     render_fps(fb, 294, 4);
@@ -550,9 +556,9 @@ static void render_results(uint32_t fb) {
 
 /* Pause menu over the frozen scene */
 static void render_pause_overlay(uint32_t fb) {
-    static const char *const OPTIONS[PAUSE_ROWS] = { "CONTINUE", "RESTART", "MENU" };
+    static const char *const OPTIONS[PAUSE_ROWS] = { "CONTINUAR", "REINICIAR", "MENU" };
     draw_panel(fb, 104, 40, 112, 60);
-    draw_text(fb, "PAUSE", 142, 46);
+    draw_text(fb, "PAUSA", 142, 46);
     draw_options(fb, OPTIONS, PAUSE_ROWS, g.menu_sel, 134, 62);
 }
 
@@ -798,7 +804,6 @@ static void render_race(uint32_t fb) {
         if (cx < -2000) cx = -2000;
         if (cx >  2000) cx =  2000;
 
-        uint8_t c_fl = (c_fp > 32) ? (uint8_t)FL_CURVE_R : (c_fp < -32) ? (uint8_t)FL_CURVE_L : 0u;
         if (skip) {
             int32_t rm = r + 1;
             int32_t lap_m = cam_lap + (int32_t)ROW_Z[rm];
@@ -807,7 +812,7 @@ static void render_race(uint32_t fb) {
             if (ym < 22)  ym = 22;
             if (ym > 250) ym = 250;
             ROW_CX[rm]   = (int16_t)((prev_cx + cx) >> 1);
-            ROW_FL[rm]   = calc_row_fl(lap_m) | c_fl;
+            ROW_FL[rm]   = calc_row_fl(lap_m);
             ROW_Y[rm]    = (uint8_t)ym;
             ROW_CLIP[rm] = (uint8_t)clip_y;
             if (ym < clip_y) { ROW_H[rm] = (uint8_t)(clip_y - ym); r_min_vis = rm; clip_y = ym; }
@@ -817,7 +822,7 @@ static void render_race(uint32_t fb) {
         if (y < 22)  y = 22;
         if (y > 250) y = 250;
         ROW_CX[r]   = (int16_t)cx;
-        ROW_FL[r]   = calc_row_fl(lap_u) | c_fl;
+        ROW_FL[r]   = calc_row_fl(lap_u);
         ROW_Y[r]    = (uint8_t)y;
         ROW_CLIP[r] = (uint8_t)clip_y;
         if (y < clip_y) {
@@ -1026,8 +1031,6 @@ static void render_race(uint32_t fb) {
      * World-anchored roadside props (see track_prop_at), back-to-front.
      * Each prop is projected with its own exact Z and clipped by the hill crest.
      */
-    static const Sprite s_pit_w        = SPR(PIT_WALL);
-    static const Sprite s_pit_l        = SPR(PIT_LANE);
     static const Sprite s_pit_sign     = SPR(SIGN_PIT);
     static const Sprite s_pit_sign_far = SPR(SIGN_PIT_FAR);
 
@@ -1049,7 +1052,6 @@ static void render_race(uint32_t fb) {
         if (py - 36 >= pclip) continue;    /* tallest prop is 36 px: totally hidden behind crest */
         int32_t cx = ROW_CX[r];
         int32_t side = (r * (PROP_SIDE_X * 9)) >> 10;
-        bool pit = track_is_pit_z(prop_lap_u);
 
         int both = track_props_at(g.sel_track, prop_z, prop_lap_u);
         for (int dir = -1; dir <= 1; dir += 2, both >>= 2) {
@@ -1061,13 +1063,7 @@ static void render_race(uint32_t fb) {
                                 py - (int32_t)p->h, pclip, (kind == PROP_SIGN && dir > 0));
         }
 
-        if (pit) {
-            if (r >= 40) {
-                const Sprite *pspr = (k & 1) ? &s_pit_w : &s_pit_l;
-                int32_t pit_x = (r * (232 * 9)) >> 10;                  /* beyond the lane */
-                draw_sprite_clipped(fb, pspr, cx + pit_x - ((int32_t)pspr->w >> 1), py - (int32_t)pspr->h, pclip, 0);
-            }
-        } else if (prop_lap_u >= PIT_START_U - 256 && prop_lap_u < PIT_START_U) {
+        if (prop_lap_u >= PIT_START_U - 256 && prop_lap_u < PIT_START_U) {
             const Sprite *psign = (r >= 26) ? &s_pit_sign : &s_pit_sign_far;
             int32_t px_side = (r * (158 * 9)) >> 10;
             draw_sprite_clipped(fb, psign, cx + px_side - ((int32_t)psign->w >> 1),
@@ -1155,7 +1151,7 @@ static void render_race(uint32_t fb) {
     /* Driver speech bubble */
     if (g.bubble_timer > 0) {
         draw_sprite(fb, &BUBBLE_SPR[g.bubble_id & 3u],
-                    px + (ps_w >> 1) - 14, py - 24);
+                    px + (ps_w >> 1) - (BUBBLE_GO_WIDTH >> 1), py - (int32_t)BUBBLE_GO_HEIGHT + 2);
     }
 
     render_hud_side(fb);

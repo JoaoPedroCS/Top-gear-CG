@@ -16,7 +16,8 @@ Instruções objetivas para agentes que forem manter ou evoluir este projeto.
 - `assets/sprites/` + `assets/manifest.json` — PNGs (máx. `127×127`). O `manifest.json` lista só o que vai para a SDRAM (80 assets; o Studio aceita no máximo **128**).
 - `assets/atlas.json` + `scripts/gen_atlas.py` — empacotam sprites pequenos em `atlas_*.png` e geram `src/atlas.h` com as **mesmas macros** (`X_ADDR`, `X_WIDTH`...). Os PNGs individuais continuam sendo as fontes: edite-os, não o atlas. Em membros de atlas, `X_WIDTH` é a largura **com margem**; a largura visível é `X_VIS_WIDTH`.
 - `scripts/gen_scaled.py` — gera os tamanhos intermediários de carros/árvores/placas (`*_w<N>.png`) e as tabelas `roadline_*.png` / `checker_line.png`.
-- `scripts/gen_font.py` — fonte A–Z (`font_a.png`, `font_b.png`); no `render.c`, usar `draw_text()` para textos novos em vez de criar sprites.
+- `scripts/gen_font.py` — fonte A–Z (`font_a.png`, `font_b.png`); no `render.c`, usar `draw_text()` para textos novos em vez de criar sprites. **Todo texto do jogo é em português**; acentos se escrevem antes da letra: `'` agudo, `~` til, `^` circunflexo (`"VOC^E"`, `"JAP~AO"`).
+- `scripts/gen_labels.py` — rótulos do HUD que são imagem (`lbl_lap`, `lbl_gear`), balões do piloto e `font_accents.png`.
 - `src/udiv64.c` — `__udivdi3` compacta (224 B em vez de 1,8 KiB), usada pelo SDK de áudio. Correta para qualquer operando.
 - `scripts/build.py` — gera os atlas, compila `src/*.c` (RV32I), mostra a **RAM total (com BSS)** e gera `dist/topgear.riscplay.json`, `dist/topgear.json.prog` e `dist/topgear.html`.
 - `scripts/check.py` — **gate obrigatório** (ver abaixo): 4 pistas, 3 voltas, **5 rivais**, pit, pausa e tela de resultado.
@@ -25,6 +26,7 @@ Instruções objetivas para agentes que forem manter ou evoluir este projeto.
 - `native/` — shim isolado (`console.h`, `platform_x11.c`, `audio_native.c`, `build_native.py`) que gera `dist/topgear-linux`.
 
 ## Regras importantes
+0. **Git:** a única branch é a `main`; não crie outras.
 1. **Nunca quebre o entregável Riscplay:** qualquer ajuste de plataforma Linux fica exclusivamente em `native/`. `src/` deve continuar 100% compatível com o `server.py` do Riscplay Studio (`RV32I/ILP32`, `dirty: false`).
 2. **`console.h` define funções não-`static`:** inclua `console.h` **somente em `src/render.c`**.
 2b. **RAM quase no limite** (~100 B livres): `physics.c`, `render.c` e `track.c` usam `#pragma GCC optimize` para encolher; fora dos laços quentes prefira `*` (rotina compartilhada) a `mul_small` (inline). Meça com `build.py` a cada mudança.

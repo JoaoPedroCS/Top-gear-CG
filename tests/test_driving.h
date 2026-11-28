@@ -139,7 +139,9 @@ static void test_drivers_on_every_track_and_car(void) {
                        100.0 * (assisted - skilled) / assisted, nx);
             CHECK(ax <= 124);                           /* assistido nunca sai da pista */
             CHECK(sx <= 124);
-            CHECK(skilled * 100 <= assisted * 97);      /* tecnica vale >= 3% por volta */
+            /* tecnica ainda vale (>= 1%), mas a assistencia perde pouco (<= 3,5%) */
+            CHECK(skilled * 100 <= assisted * 99);
+            CHECK(assisted * 1000 <= skilled * 1035);
             CHECK(nx > 124);                            /* sem frear, sai nas curvas */
             CHECK(assisted >= 40 * 30 && assisted <= 62 * 30);
         }

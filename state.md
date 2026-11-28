@@ -1,6 +1,14 @@
 # Estado do trabalho — 28/11/2026
 
-## Direção e física (branch `melhorias`, sem push)
+## Git
+**A única branch é a `main`** (pedido do usuário). Sem push até o usuário pedir.
+
+## Ajustes depois do primeiro teste
+- Assistência de freio mais solta (`ASSIST_TRIM 4`, `ASSIST_PLAN_DECEL 7`): perde 1,2–2,1% por volta para o piloto hábil (antes 3,4–6,1%).
+- Sprites estranhos da via dos boxes (`pit_wall`, `pit_lane`) removidos.
+- Jogo todo em português (acentos em `draw_text`, `scripts/gen_labels.py`).
+
+## Direção e física
 Spec: `docs/superpowers/specs/2026-11-28-driving-physics-design.md`.
 - Limite único de aderência com subesterço; assistência de freio no lugar do câmbio manual (padrão ON); aviso de curva no HUD e placas antes das curvas; árvores esparsas e afastadas, batidas leves; voltas de 9600 unidades (~50–60 s); rivais freiam para as curvas.
 - Pilotos automáticos (16 combinações pista × carro): assistido nunca sai da pista; sem assistência com freio tardio é 3,4–6,1% mais rápido; sem frear sai nas curvas.

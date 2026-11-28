@@ -64,14 +64,6 @@
    ]
   },
   {
-   "name": "gearbox",
-   "align": "left",
-   "members": [
-    "gear_man.png",
-    "gear_auto.png"
-   ]
-  },
-  {
    "name": "scenery",
    "align": "center",
    "members": [

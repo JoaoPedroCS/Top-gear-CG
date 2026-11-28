@@ -65,14 +65,14 @@ Abra o endereço completo exibido no terminal (com a chave após `#key=`) e impo
 
 ## Como jogar
 
-- **Menu:** carro, pista, voltas (1–5), rivais (1–5) e assistência de freio (`ASSIST ON/OFF`, ligada por padrão). `X` inicia. As marchas são sempre automáticas.
+- **Menu:** carro, pista, voltas (1–5), rivais (1–5) e assistência de freio (`FREIO AUTO/MANUAL`, em `AUTO` por padrão). `X` inicia. As marchas são sempre automáticas.
 - **Pilotagem:** cada curva tem um limite de aderência. Rápido demais, os pneus cantam e o carro **sai de frente**; aliviar ou frear recupera. Frear com força tira parte da aderência: freie na reta, solte e vire.
 - **Assistência de freio:** com ela ligada basta acelerar e virar; ela freia antes das curvas. Sem ela, quem freia tarde e leva mais velocidade na curva faz voltas mais rápidas.
-- **Aviso de curva:** no alto aparecem a seta e a intensidade (3 a 6); `BRAKE` piscando = freie agora. Na pista, três placas por fora antecedem cada curva.
+- **Aviso de curva:** no alto aparecem a seta e a intensidade (3 a 6); `FREIE!` piscando = freie agora. Na pista, três placas por fora antecedem cada curva.
 - **Obstáculos:** árvores ficam longe do asfalto; bater tira cerca de 1/4 da velocidade. A grama é a punição principal.
-- **Pit stop:** no fim de cada volta há uma via lateral à direita. Entre pela rampa do início (a zebra do meio vira mureta e não pode ser cruzada). Dentro dela a velocidade é limitada e o tanque enche **andando**, só com gasolina. Um tanque dura cerca de 2 voltas; `PIT!` pisca quando resta mais ou menos uma. Os rivais também param.
-- **Pausa:** Continue, Restart ou Menu. Corrida, relógio e música ficam congelados.
-- **Resultado:** classificação com tempos em segundos (o de quem não terminou é estimado), sua melhor volta e as opções Restart ou Menu.
+- **Pit stop:** no fim de cada volta há uma via lateral à direita. Entre pela rampa do início (a zebra do meio vira mureta e não pode ser cruzada). Dentro dela a velocidade é limitada e o tanque enche **andando**, só com gasolina. Um tanque dura cerca de 2 voltas; `BOX!` pisca quando resta mais ou menos uma. Os rivais também param.
+- **Pausa:** Continuar, Reiniciar ou Menu. Corrida, relógio e música ficam congelados.
+- **Resultado:** classificação com tempos em segundos (o de quem não terminou é estimado), sua melhor volta e as opções Reiniciar ou Menu.
 
 > O contador de **FPS** aparece no canto superior direito do jogo (medido pelo relógio de 100 Hz).
 

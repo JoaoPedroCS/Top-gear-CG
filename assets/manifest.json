@@ -42,13 +42,8 @@
     "hz_ita_2.png",
     "hz_ita_3.png",
     "fuel_gauge.png",
-    "pit_wall.png",
-    "pit_lane.png",
     "tree_near.png",
     "sign_near.png",
-    "lbl_pit.png",
-    "lbl_start.png",
-    "lbl_win.png",
     "car_red_w41.png",
     "car_red_w28.png",
     "car_white_w41.png",
@@ -66,7 +61,6 @@
     "atlas_flags.png",
     "atlas_nitro.png",
     "atlas_smoke.png",
-    "atlas_gearbox.png",
     "atlas_scenery.png",
     "atlas_car_red_turn.png",
     "atlas_car_red_small.png",
@@ -80,6 +74,7 @@
     "font_b.png",
     "grass_fog.png",
     "sign_pit.png",
-    "sign_pit_far.png"
+    "sign_pit_far.png",
+    "font_accents.png"
   ]
 }

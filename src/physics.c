@@ -62,7 +62,8 @@ int32_t drive_allow_w(uint8_t car, uint8_t track, int32_t lap_u, int trim, int d
     int idx = track_find_segment(segs, from, &start);
     int32_t allow = W_FREE;
 
-    while (start - from < 1024) {
+    /* braking from nitro speed to the slowest corner takes under 400 units */
+    while (start - from < LOOKAHEAD_U) {
         int32_t w = corner_limit(car, segs[idx].curve, trim, start - from, decel);
         if (w < allow) allow = w;
         start += SEG_LEN(segs[idx]);
@@ -573,7 +574,7 @@ void game_update_race(uint32_t btn, uint32_t edge) {
         } else {
             /* Rivals obey the same corner limits; later ones are a bit better */
             int32_t allow = drive_allow_w(rv->car_id, g.sel_track, rlap_u,
-                                          ASSIST_TRIM - i, ASSIST_PLAN_DECEL + 1);
+                                          RIVAL_TRIM - i, RIVAL_PLAN_DECEL);
             if (speed_w(rv->speed) > allow) {
                 rv->speed -= BRAKE_STEP;
             } else {

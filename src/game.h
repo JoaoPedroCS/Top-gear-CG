@@ -109,11 +109,14 @@ enum { PIT_NONE = 0, PIT_ENTERING, PIT_REFUELING, PIT_EXITING };
 #define BRAKE_STEP        8     /* speed per tick with the brake pressed */
 #define BRAKE_GRIP_PUSH   20    /* braking hard costs ~25 % of the cornering grip */
 #define BRAKE_STEER_AUTH  26
-#define ASSIST_TRIM       8     /* assist aims at w * (64 - 8) / 64 = 93 % of safe speed */
-#define ASSIST_PLAN_DECEL 5     /* ... and plans a gentler braking than the maximum */
+#define ASSIST_TRIM       4     /* assist aims at w * (64 - 4) / 64 = 97 % of safe speed */
+#define ASSIST_PLAN_DECEL 7     /* ... planning braking a little gentler than the maximum */
 #define ASSIST_BRAKE_STEP 6
+#define RIVAL_TRIM        7     /* rivals: later ones lose less speed in corners */
+#define RIVAL_PLAN_DECEL  7
 #define HIT_TICKS         28
 #define WARN_AHEAD_U      768   /* corner sign on the HUD from this far */
+#define LOOKAHEAD_U       512
 #define W_FREE            30000 /* "no limit" */
 #define HORIZON_WRAP_PX   504
 #define HORIZON_WRAP_FP   (HORIZON_WRAP_PX << 4)
