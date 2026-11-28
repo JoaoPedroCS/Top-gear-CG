@@ -69,7 +69,7 @@ def probe_offsets(prefix: str) -> dict:
 
 HARNESS_JS = r"""
 const RAM=0x80000000, PKG=__PKG__, OFF=__OFF__, GADDR=__GADDR__, JOB=__JOB__;
-const BTN={UP:16,RIGHT:32,DOWN:64,LEFT:128,TRI:4096,X:16384};
+const BTN={UP:16,RIGHT:32,DOWN:64,LEFT:128,L2:256,TRI:4096,X:16384};
 function make(){
   const vm=new Riscplay(decodePackage(PKG));
   vm.ppuTotal=0;
@@ -96,7 +96,7 @@ function run(vm,done){
 /* Corrida completa com piloto automático: 3 voltas, 5 rivais, pit na 2a volta, nitro. */
 function bench(track){
   const vm=make(), samples=[]; let n=0, li=0, lp=0, lc=0, stop=false, raceFrames=0;
-  let pitted=false, maxLap=0, menu=[];
+  let pitted=false, maxLap=0, menu=[], pauseFrames=0, pausedSeen=0, afterFlag=0;
   menu.push(0,0,0,0,0,0,0,0,BTN.X,BTN.X,BTN.X,0);
   vm.onFrame=()=>{
     n++;
@@ -107,6 +107,10 @@ function bench(track){
     if(menu.length){
       if(st===0&&n>2){wr8(vm,'sel_track',track);wr8(vm,'num_rivals',5);wr8(vm,'total_laps',3);}
       vm.buttons=menu.shift();return;}
+    if(st===4){                       /* pausa: 60 quadros e CONTINUE */
+      pausedSeen++; samples.push([di,dp/CPU_HZ*1000,Math.round(dv),0,0,(vm.lastSend-prevPresent)/CPU_HZ*1000]);
+      vm.buttons=(pausedSeen>60&&pausedSeen%8<4)?BTN.X:0; return;
+    }
     if(st===1||st===2){
       let m=BTN.UP;
       const z=rd32(vm,'player_z')>>4, lapu=z%3600, lap=rd8(vm,'lap'), x=rd16(vm,'player_x');
@@ -116,8 +120,12 @@ function bench(track){
       if(rd8(vm,'in_pit'))pitted=true;
       if(st===2){raceFrames++; if(raceFrames%300>=150&&raceFrames%300<156)m|=BTN.TRI;
         if(raceFrames>2) samples.push([di,dp/CPU_HZ*1000,Math.round(dv),lap,lapu,(vm.lastSend-prevPresent)/CPU_HZ*1000]);}
+      if(st===2&&!pausedSeen&&raceFrames>=400&&pauseFrames++<4)m|=BTN.L2;
       vm.buttons=m;
-    } else if(st===3){stop=true;}
+    } else if(st===3){                /* chegada e tela de resultado */
+      vm.buttons=0; samples.push([di,dp/CPU_HZ*1000,Math.round(dv),0,0,(vm.lastSend-prevPresent)/CPU_HZ*1000]);
+      if(++afterFlag>150)stop=true;
+    }
     if(n>9000)stop=true;
   };
   run(vm,()=>stop);
@@ -127,6 +135,7 @@ function bench(track){
   const slow=samples.filter(s=>s[2]>2);
   const worst=samples.reduce((w,s)=>s[5]>w[5]?s:w,samples[0]);
   return {track,finished:rd8(vm,'state')===3,fault:vm.fault,frames:samples.length,pitted,maxLap,
+    paused:pausedSeen,afterFlag,
     pos:rd8(vm,'finish_pos'),
     fps:samples.length*60/samples.reduce((a,s)=>a+s[2],0),
     slow:slow.length, slowPct:100*slow.length/samples.length,
@@ -335,6 +344,8 @@ def main() -> int:
                   f"{i['p50']:>6}/{i['max']:>6}   {p['p50']:4.1f}/{p['max']:4.1f}")
             if r["slow"]:
                 fails.append(f"{TRACKS[r['track']]}: {r['slow']} quadros abaixo de 30 FPS")
+            if not r["paused"] or r["afterFlag"] <= 150:
+                fails.append(f"{TRACKS[r['track']]}: pausa ou tela de resultado não exercitada")
             if r["fault"] or not r["finished"]:
                 fails.append(f"{TRACKS[r['track']]}: fault={r['fault']} finished={r['finished']}")
 

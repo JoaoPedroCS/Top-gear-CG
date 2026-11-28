@@ -114,6 +114,22 @@ Subtotal: **~3,9 KiB**.
 
 ---
 
+### Resultado do Sprint 1 ✅ (itens 1.1 a 1.4)
+
+| Métrica (emulador, 4 pistas, 3 voltas, **5 rivais**, pit, pausa e resultado) | Antes | Depois |
+|---|---|---|
+| RAM usada / livre | 20.304 / 8.368 B | **24.160 / 4.512 B** |
+| Assets no Studio | 77 | 77 |
+| Pior quadro (de 33,3 ms) | 28,8 ms | **29,5 ms**, sem quadros lentos |
+
+- Custo real: menu ~0,84 KiB, pit ~0,93 KiB, resultado ~1,37 KiB, pausa ~0,64 KiB, total **~3,8 KiB** (estimativa do plano: 3,2 KiB).
+- Balanceamento: o tanque passou a durar ~2 voltas (antes ~4, e o pit nunca era necessário em 3 voltas).
+- A mureta é a própria zebra direita, sem comandos extras de PPU. Uma mureta desenhada à parte levava o pior quadro a 32,6 ms.
+- **Reavaliar o orçamento:** restam 4,5 KiB (~4,0 KiB descontada a margem de 500 B). Minimapa (1.5, ~0,7) + Fase 2 (~2,0) + Fase 3 (~1,6) = ~4,3 KiB **não cabem** pelas estimativas, que ficaram ~19% abaixo no Sprint 1. A Fase 4 não cabe sem liberar RAM.
+- **Pendente:** teste na FPGA real e teste jogando (teclado/controle).
+
+---
+
 ## 5. Fase 2 — Realismo de pilotagem
 
 Roda a 30 Hz, fora do desenho: custo baixo de CPU e nenhum de PPU. É onde há **mais realismo por byte**.

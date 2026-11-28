@@ -2,7 +2,8 @@
 
 ## Onde parou
 - **Fase 0** do `PLANO_DE_MELHORIAS.md`: implementada e aprovada no emulador. Falta o teste na FPGA.
-- **Sprint 1 da Fase 1: em andamento** (menu, pit, resultado, pausa).
+- **Sprint 1 da Fase 1: concluído** (menu, pit, resultado, pausa), um commit por item, sem push. Detalhes e orçamento no `PLANO_DE_MELHORIAS.md`.
+- **Próximo passo: perguntar ao usuário** antes de iniciar outro sprint (o minimapa ficou para o Sprint 3).
 - Forma de trabalho pedida: executar fase por fase e **perguntar antes de passar à próxima**.
 
 ## Resultado da última verificação (`scripts/check.py`, emulador do Studio)
@@ -34,15 +35,17 @@
 ## Git e ambiente
 - Branch de trabalho: `melhorias`. A Fase 0 está no commit `v0`.
 - `riscplay-studio/` é uma cópia local no `.gitignore` (não commitar); `build.py` e `check.py` usam essa cópia.
-- Ambiente atual: Arch, `riscv64-elf-gcc` 16.2.0, Pillow 13, Google Chrome. Gate OK (RAM 20.304 B, pior quadro 28,8 ms).
+- Ambiente atual: Arch, `riscv64-elf-gcc` 16.2.0, Pillow 13, Google Chrome. Gate OK após o Sprint 1 (RAM 24.160 B, 4.512 livres, pior quadro 29,5 ms).
 - Acordado: Sprint 1 e parar para perguntar; pit abastece andando; um commit por item, sem push.
 
 ## Pendências
 1. Testar `dist/topgear.json.prog` na **FPGA real**: FPS, linhas espelhadas da pista, atlas, cores e áudio. O tempo de PPU do emulador é aproximado.
+2. Jogar de verdade (balanceamento do tanque, entrada no pit no teclado, som na pausa): só houve piloto automático e testes.
 
 ## Para retomar
 ```bash
 python3 scripts/build.py     # gera dist/
 python3 scripts/check.py     # gate completo
 ```
-- Cenas de referência anteriores ao Sprint 1: `~/.cache/topgear-dev/sprint1/ref` (fora do repositório).
+- Cenas de referência do fim do Sprint 1: `~/.cache/topgear-dev/sprint1/pause` (fora do repositório).
+- Testes de lógica: `python3 scripts/test_logic.py`.

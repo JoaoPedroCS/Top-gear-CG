@@ -37,7 +37,8 @@ Top-gear-CG/
 ├── riscplay-studio/       # Cópia local (fora do Git): SDK, compilador web e emulador DRV32
 └── scripts/
     ├── build.py           # Recompila o entregável Riscplay em dist/
-    └── check.py           # Gate: RAM, assets, Studio idêntico e FPS nas 4 pistas
+    ├── check.py           # Gate: RAM, assets, Studio idêntico e FPS nas 4 pistas
+    └── test_logic.py      # Testes de lógica no PC (tests/)
 ```
 
 ## Riscplay Studio
@@ -55,13 +56,20 @@ Abra o endereço completo exibido no terminal (com a chave após `#key=`) e impo
 
 | Ação | Teclado | Controle Riscplay |
 |---|---|---|
-| Escolher carro (menu) / Virar | `←` / `→` | Direcional Esq / Dir |
-| Escolher pista (menu) | `↑` / `↓` | Direcional Cima / Baixo |
-| Câmbio AUTO / MANUAL (menu) | `A` / `S` / `Q` / `E` | Quadrado / Triângulo / L1 / R1 |
+| Escolher opção (menus) | `↑` / `↓` | Direcional Cima / Baixo |
+| Mudar valor no menu / Virar | `←` / `→` | Direcional Esq / Dir |
+| Pausar / continuar | `Shift Esq` | `L2` |
 | Iniciar / Acelerar | `Espaço`, `Enter`, `Z` ou `↑` | `X` ou Cima |
 | Frear | `A`, `X` ou `↓` | Quadrado, Círculo ou Baixo |
 | Nitro | `S` ou `Shift Dir` | Triângulo ou `R2` |
 | Marchas (modo manual) | `E` (sobe) / `Q` (desce) | `R1` / `L1` |
+
+## Como jogar
+
+- **Menu:** carro, pista, voltas (1–5), rivais (1–5) e câmbio (AUTO/MANUAL). `X` inicia.
+- **Pit stop:** no fim de cada volta há uma via lateral à direita. Entre pela rampa do início (a zebra do meio vira mureta e não pode ser cruzada). Dentro dela a velocidade é limitada e o tanque enche **andando**, só com gasolina. Um tanque dura cerca de 2 voltas; `PIT!` pisca quando resta mais ou menos uma. Os rivais também param.
+- **Pausa:** Continue, Restart ou Menu. Corrida, relógio e música ficam congelados.
+- **Resultado:** classificação com tempos em segundos (o de quem não terminou é estimado), sua melhor volta e as opções Restart ou Menu.
 
 > O contador de **FPS** aparece no canto superior direito do jogo (medido pelo relógio de 100 Hz).
 
@@ -71,6 +79,7 @@ Abra o endereço completo exibido no terminal (com a chave após `#key=`) e impo
 # 1. Entregável Riscplay (navegador / Studio / FPGA — requer GCC RV32I + Pillow)
 python3 scripts/build.py
 python3 scripts/check.py   # opcional: orçamento, Studio e FPS nas 4 pistas (requer Chrome/Chromium)
+python3 scripts/test_logic.py   # testes de física, pit, menus e pausa (GCC do PC)
 #    No Arch Linux: sudo pacman -S riscv64-elf-gcc riscv64-elf-newlib python-pillow
 
 # 2. Executável nativo Linux (sem navegador — requer apenas gcc + libX11)

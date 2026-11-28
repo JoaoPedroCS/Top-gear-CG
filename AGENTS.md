@@ -19,7 +19,8 @@ Instruções objetivas para agentes que forem manter ou evoluir este projeto.
 - `scripts/gen_font.py` — fonte A–Z (`font_a.png`, `font_b.png`); no `render.c`, usar `draw_text()` para textos novos em vez de criar sprites.
 - `src/udiv64.c` — `__udivdi3` compacta (224 B em vez de 1,8 KiB), usada pelo SDK de áudio. Correta para qualquer operando.
 - `scripts/build.py` — gera os atlas, compila `src/*.c` (RV32I), mostra a **RAM total (com BSS)** e gera `dist/topgear.riscplay.json`, `dist/topgear.json.prog` e `dist/topgear.html`.
-- `scripts/check.py` — **gate obrigatório** (ver abaixo).
+- `scripts/check.py` — **gate obrigatório** (ver abaixo): 4 pistas, 3 voltas, **5 rivais**, pit, pausa e tela de resultado.
+- `scripts/test_logic.py` + `tests/` — compila `physics.c`/`track.c` no PC (stubs de áudio e relógio) e testa menu, pit, IA, resultado e pausa. Escreva o teste antes de mudar a física.
 - `riscplay-studio/` — Riscplay Studio completo (cópia **local, no `.gitignore`**; material de terceiros, **não alterar nem commitar**): `server.py`/`asset_manager.py` (compilação e conversão de assets), `dist/core.js` (emulador DRV32 usado pelo `check.py`) e `sdk/` (idêntico aos arquivos do SDK em `src/`). Não precisa estar em `~/Downloads`.
 - `native/` — shim isolado (`console.h`, `platform_x11.c`, `audio_native.c`, `build_native.py`) que gera `dist/topgear-linux`.
 
@@ -31,13 +32,17 @@ Instruções objetivas para agentes que forem manter ou evoluir este projeto.
 3c. **Dados por linha:** `ROW_CX/ROW_CV/ROW_FL` são indexados por `r` (y = horizonte + r; meia-largura `ROW_HALF_W(r)`). Não crie vetores paralelos. Nos loops quentes use `ppu_span()`.
 3d. **Custo da PPU no Studio:** cada render é cobrado pelo tamanho da *última cópia executada* para o buffer; evite cópias grandes antes de muitos sprites pequenos (por isso o HUD é desenhado em faixas de 2 linhas e a grama em blocos ≤ 4 linhas). A física roda em passo fixo de 30 Hz (`main.c`).
 4. **Sprites de curva dos carros:** `CAR_*_R1`/`R2` viram para a **esquerda** e `CAR_*_L1`/`L2` para a **direita** (já mapeado em `CAR_SPR` em `src/render.c`).
-5. **Limites de `draw_solid`:** nunca copie mais pixels do que o sprite sólido possui na SDRAM (ex.: `STRIPE_WHITE` = `16×4`, `HUD_PANEL` = `127×22` → use `draw_panel()` para altura > 22 px).
+5. **Estados:** `TITLE`, `COUNT`, `RACE`, `FINISH` (`count_timer > 0` desacelerando; `0` tela de resultado) e `PAUSE`. Em `PAUSE` nada é simulado e `main.c` congela o relógio da música; o relógio da corrida é compensado em `resume_race()`.
+6. **Pit:** constantes `PIT_*` em `game.h`. Dentro de `PIT_WALL_START_U..PIT_WALL_END_U` ninguém cruza `PIT_DIVIDER_X` (`pit_wall_clamp`), nem há colisão entre lados opostos. No desenho, a própria zebra direita é a mureta (não acrescente uma passada por linha: custou ~3,5 ms no pior quadro). `RIVAL_PIT_FUEL` precisa ser maior que o consumo da pior volta de um rival.
+7. **Rivais ativos:** só `rivals[0..g.num_rivals-1]` (máximo `MAX_RIVALS`).
+8. **Limites de `draw_solid`:** nunca copie mais pixels do que o sprite sólido possui na SDRAM (ex.: `STRIPE_WHITE` = `16×4`, `HUD_PANEL` = `127×22` → use `draw_panel()` para altura > 22 px).
 
 ## Build e verificação
 Requisitos: Python 3 + Pillow, GCC RISC-V com multilib RV32I/ILP32 (`riscv-none-elf-`, `riscv64-unknown-elf-` ou `riscv64-elf-` no Arch) e Google Chrome/Chromium (só para o `check.py`).
 
 ```bash
 python3 scripts/build.py          # gera entregável Riscplay em dist/ (html, json.prog, riscplay.json)
+python3 scripts/test_logic.py     # testes de lógica no PC
 python3 scripts/check.py          # gate: RAM, assets, Studio idêntico, 3 voltas nas 4 pistas a 30 FPS
 python3 native/build_native.py    # gera executável nativo Linux em dist/topgear-linux
 ```
