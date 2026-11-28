@@ -36,7 +36,7 @@ MAX_ASSETS = 128
 TRACKS = ("USA", "Brasil", "Japao", "Italia")
 
 G_FIELDS = (
-    "state sel_car sel_track frame player_z player_x speed steer horizon_fp hill_y_fp "
+    "state sel_car sel_track frame player_z player_x speed steer horizon_fp "
     "gear nitros nitro_timer fuel lap pos finish_pos count_timer bubble_timer in_pit rivals "
     "menu_row total_laps num_rivals race_time_cs best_lap_cs menu_sel result_order"
 ).split()
@@ -175,9 +175,9 @@ document.getElementById('out').textContent=JSON.stringify(out);
 
 
 def make_scenes() -> list[dict]:
-    def race(name, track, z, x=0, steer=0, hill=0, horizon=0, car=0, rivals=(), **extra):
+    def race(name, track, z, x=0, steer=0, horizon=0, car=0, rivals=(), **extra):
         g = dict(state=1, frame=0, count_timer=1000, sel_track=track, sel_car=car,
-                 player_z=z << 4, player_x=x, steer=steer, speed=0, hill_y_fp=hill,
+                 player_z=z << 4, player_x=x, steer=steer, speed=0,
                  horizon_fp=horizon, gear=4, nitros=2, nitro_timer=0, fuel=730, lap=2,
                  pos=3, bubble_timer=0, in_pit=0, num_rivals=3, total_laps=3)
         g.update(extra)
@@ -192,7 +192,7 @@ def make_scenes() -> list[dict]:
                                               menu_row=3, total_laps=5, num_rivals=5)},
         race("largada", 0, 1, x=-48, rivals=((44, 56, 1), (104, -56, 2), (164, 56, 3)),
              count_timer=20),
-        race("curva_brasil", 1, 620, x=40, steer=-12, hill=-60, horizon=900, car=1,
+        race("curva_brasil", 1, 620, x=40, steer=-12, horizon=900, car=1,
              rivals=((12, -64, 0), (260, 0, 2), (900, 64, 3)), bubble_timer=40),
         race("japao_longe", 2, 1100, x=-90, steer=7, horizon=2400, car=2,
              rivals=((70, 0, 0), (480, 64, 1), (1500, -64, 3)), nitro_timer=50, fuel=120),
@@ -201,7 +201,7 @@ def make_scenes() -> list[dict]:
         race("pit_mureta", 1, 3215, x=60, rivals=((150, 170, 0), (60, 0, 2))),
         race("pausa", 0, 700, rivals=((90, 56, 1),), state=4, menu_sel=1),
         {"name": "chegada", "g": dict(state=3, frame=0, speed=0, steer=0, sel_track=2,
-                                      sel_car=1, player_z=40 << 4, player_x=0, hill_y_fp=0,
+                                      sel_car=1, player_z=40 << 4, player_x=0,
                                       horizon_fp=0, gear=1, nitros=0, nitro_timer=0, fuel=500,
                                       lap=3, pos=2, finish_pos=2, bubble_timer=0, in_pit=0,
                                       num_rivals=3, total_laps=3, count_timer=50)},

@@ -48,6 +48,5 @@ static inline void track_cursor_sample_fast(TrackCursor *tc, int32_t lap_z,
 
 uint8_t track_sky_color(uint8_t track_id);
 bool    track_is_pit_z(int32_t lap_units);
-bool    track_is_start_line(int32_t lap_units);
 
 #endif

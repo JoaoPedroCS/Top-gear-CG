@@ -29,17 +29,17 @@ static const uint32_t FB_ADDR[2] = { 0x00A080u, 0x018180u };
  */
 static uint16_t ROW_Z[MAX_ROWS + 1];
 static int16_t  ROW_CX[MAX_ROWS + 1];   /* road centre X */
-static int8_t   ROW_CV[MAX_ROWS + 1];   /* track curvature * 16 (-96..96) */
 static uint8_t  ROW_FL[MAX_ROWS + 1];   /* FL_* bits */
 static uint8_t  ROW_Y[MAX_ROWS + 1];    /* projected screen Y of slice r */
 static uint8_t  ROW_H[MAX_ROWS + 1];    /* visible height to draw (0 = occluded behind crest) */
 static uint8_t  ROW_CLIP[MAX_ROWS + 1]; /* crest occlusion ceiling Y for props/rivals at slice r */
-#define FL_STRIPE  1u                   /* dark stripe phase */
-#define FL_START   2u                   /* start/finish line */
-#define FL_PIT     4u                   /* pit lane beside the road */
-#define FL_CHECK   8u                   /* checker phase */
-#define FL_PIT_SHIFT 4                  /* bits 4..6: pit lane ramp width, 1..4 */
-#define FL_WALL    128u                 /* pit divider wall */
+#define FL_STRIPE      1u               /* dark stripe phase */
+#define FL_START       2u               /* start/finish line */
+#define FL_PIT         4u               /* pit lane beside the road */
+#define FL_CURVE_R     8u               /* c_fp > 32 */
+#define FL_PIT_SHIFT   4                /* bits 4..6: pit ramp 1..4 (5 = ramp 4 + wall); start bit 4 = checker */
+#define FL_CHECK_START (1u << FL_PIT_SHIFT)
+#define FL_CURVE_L     128u             /* c_fp < -32 */
 static uint8_t  g_tables_ready = 0;
 
 /* Row whose distance best matches dz (binary search on the decreasing ROW_Z
@@ -64,15 +64,17 @@ static void build_tables(void) {
 }
 
 typedef struct {
-    uint32_t addr;
-    uint32_t pal;
+    uint32_t ap;   /* bits 0..19: addr - 0x100000; bits 20..31: addr - palette_addr */
+    uint16_t n;    /* w * h, precomputed */
     uint8_t  w;
     uint8_t  h;
-    uint16_t n;   /* w * h, precomputed (no software multiply per draw) */
 } Sprite;
 
-#define SPR(NAME) { NAME##_ADDR, NAME##_PALETTE_ADDR, NAME##_WIDTH, NAME##_HEIGHT, \
-                    NAME##_WIDTH * NAME##_HEIGHT }
+#define SP_ADDR(s) (0x100000u + ((s)->ap & 0xFFFFFu))
+#define SP_PAL(s)  (SP_ADDR(s) - ((s)->ap >> 20))
+#define SPR(NAME) { ((uint32_t)(NAME##_ADDR) - 0x100000u) | \
+                    (((uint32_t)(NAME##_ADDR) - (uint32_t)(NAME##_PALETTE_ADDR)) << 20), \
+                    (uint16_t)(NAME##_WIDTH * NAME##_HEIGHT), NAME##_WIDTH, NAME##_HEIGHT }
 
 /*
  * Car sprite pose indices:
@@ -205,8 +207,8 @@ static void ppu_load_buf(uint32_t addr, uint32_t n_pixels) {
 
 static void draw_sprite(uint32_t fb, const Sprite *s, int32_t x, int32_t y) {
     if (x >= 320 || y >= 180 || x + (int32_t)s->w <= 0 || y + (int32_t)s->h <= 0) return;
-    ppu_set_pal(s->pal);
-    ppu_load_buf(s->addr, s->n);
+    ppu_set_pal(SP_PAL(s));
+    ppu_load_buf(SP_ADDR(s), s->n);
     render_sprite(NO_COLLISION, fb, s->w, s->h, x, y, 0, 0);
 }
 
@@ -216,9 +218,9 @@ static void draw_sprite_clipped(uint32_t fb, const Sprite *s, int32_t x, int32_t
     if (y >= clip_y) return;
     if (y + h > clip_y) h = clip_y - y;
     if (h <= 0 || x >= 320 || y >= 180 || x + (int32_t)s->w <= 0 || y + h <= 0) return;
-    ppu_set_pal(s->pal);
+    ppu_set_pal(SP_PAL(s));
     uint32_t n = (h == (int32_t)s->h) ? (uint32_t)s->n : (uint32_t)mul_small((int32_t)s->w, (uint32_t)h);
-    ppu_load_buf(s->addr, n);
+    ppu_load_buf(SP_ADDR(s), n);
     render_sprite(NO_COLLISION, fb, s->w, (uint32_t)h, x, y, flip_x, 0);
 }
 
@@ -237,6 +239,16 @@ static void draw_solid(uint32_t fb, uint32_t addr, uint32_t pal,
         render_sprite(NO_COLLISION, fb, (uint32_t)chunk, (uint32_t)h, x, y, 0, 0);
         x += chunk;
         w -= chunk;
+    }
+}
+
+static void fill_rows(uint32_t fb, uint32_t addr, uint32_t pal,
+                      int32_t x, int32_t y, int32_t w, int32_t h) {
+    while (h > 0) {
+        int32_t ch = (h > 4) ? 4 : h;
+        draw_solid(fb, addr, pal, x, y, w, ch);
+        y += ch;
+        h -= ch;
     }
 }
 
@@ -276,7 +288,8 @@ static void draw_text(uint32_t fb, const char *txt, int32_t x, int32_t y) {
         uint32_t base = FONT_A_ADDR, pal = FONT_A_PALETTE_ADDR;
         if (idx >= 14) { idx -= 14; base = FONT_B_ADDR; pal = FONT_B_PALETTE_ADDR; }
         /* each glyph is 8x9 = 72 px = 18 SDRAM words */
-        Sprite gl = { base + (uint32_t)((idx << 4) + (idx << 1)), pal, 8, 9, 72 };
+        uint32_t off = (uint32_t)((idx << 4) + (idx << 1));
+        Sprite gl = { (base + off - 0x100000u) | ((base + off - pal) << 20), 72, 8, 9 };
         draw_sprite(fb, &gl, x, y);
     }
 }
@@ -637,16 +650,18 @@ static void draw_grass_band(uint32_t fb, int32_t r_hi, int32_t r_lo,
 
 static uint8_t calc_row_fl(int32_t lap_u) {
     uint32_t fl = (uint32_t)(lap_u >> 5) & FL_STRIPE;
-    if (lap_u < 10)                                   fl |= FL_START;
+    if (lap_u < 10) {
+        fl |= FL_START;
+        if ((lap_u >> 2) & 1) fl |= FL_CHECK_START;
+    }
     if (lap_u >= PIT_START_U && lap_u <= PIT_END_U) {
         int32_t ramp = lap_u - PIT_START_U;
         if (PIT_END_U - lap_u < ramp) ramp = PIT_END_U - lap_u;
         ramp = (ramp >> 4) + 1;                       /* lane tapers at the ends */
         if (ramp > 4) ramp = 4;
+        if (lap_u >= PIT_WALL_START_U && lap_u < PIT_WALL_END_U) ramp = 5;
         fl |= FL_PIT | ((uint32_t)ramp << FL_PIT_SHIFT);
-        if (lap_u >= PIT_WALL_START_U && lap_u < PIT_WALL_END_U) fl |= FL_WALL;
     }
-    if ((lap_u >> 2) & 1)                             fl |= FL_CHECK;
     return (uint8_t)fl;
 }
 
@@ -757,6 +772,7 @@ static void render_race(uint32_t fb) {
         if (cx < -2000) cx = -2000;
         if (cx >  2000) cx =  2000;
 
+        uint8_t c_fl = (c_fp > 32) ? (uint8_t)FL_CURVE_R : (c_fp < -32) ? (uint8_t)FL_CURVE_L : 0u;
         if (skip) {
             int32_t rm = r + 1;
             int32_t lap_m = cam_lap + (int32_t)ROW_Z[rm];
@@ -765,8 +781,7 @@ static void render_race(uint32_t fb) {
             if (ym < 22)  ym = 22;
             if (ym > 250) ym = 250;
             ROW_CX[rm]   = (int16_t)((prev_cx + cx) >> 1);
-            ROW_CV[rm]   = (int8_t)c_fp;
-            ROW_FL[rm]   = calc_row_fl(lap_m);
+            ROW_FL[rm]   = calc_row_fl(lap_m) | c_fl;
             ROW_Y[rm]    = (uint8_t)ym;
             ROW_CLIP[rm] = (uint8_t)clip_y;
             if (ym < clip_y) { ROW_H[rm] = (uint8_t)(clip_y - ym); r_min_vis = rm; clip_y = ym; }
@@ -776,8 +791,7 @@ static void render_race(uint32_t fb) {
         if (y < 22)  y = 22;
         if (y > 250) y = 250;
         ROW_CX[r]   = (int16_t)cx;
-        ROW_CV[r]   = (int8_t)c_fp;
-        ROW_FL[r]   = calc_row_fl(lap_u);
+        ROW_FL[r]   = calc_row_fl(lap_u) | c_fl;
         ROW_Y[r]    = (uint8_t)y;
         ROW_CLIP[r] = (uint8_t)clip_y;
         if (y < clip_y) {
@@ -878,13 +892,8 @@ static void render_race(uint32_t fb) {
             if (!h || (ROW_FL[r] & FL_STRIPE) != phase) continue;
             int32_t cx = ROW_CX[r], hw = ROW_HALF_W(r), cw = (hw >> 3) + 1;
             int32_t y0 = ROW_Y[r];
-            for (int32_t dy = 0; dy < h; ) {
-                int32_t ch = h - dy;
-                if (ch > 4) ch = 4;
-                draw_solid(fb, cb_a, cb_p, cx - hw - cw, y0 + dy, cw, ch);
-                draw_solid(fb, cb_a, cb_p, cx + hw,      y0 + dy, cw, ch);
-                dy += ch;
-            }
+            fill_rows(fb, cb_a, cb_p, cx - hw - cw, y0, cw, h);
+            fill_rows(fb, cb_a, cb_p, cx + hw,      y0, cw, h);
         }
     }
     for (uint32_t phase = 0; phase < 2; phase++) {
@@ -897,24 +906,20 @@ static void render_race(uint32_t fb) {
             if (!h || (fl & FL_STRIPE) != phase || (r < wide_from && !(fl & FL_PIT))) continue;
             int32_t cx = ROW_CX[r], hw = ROW_HALF_W(r);
             int32_t y0 = ROW_Y[r];
-            if (r >= wide_from) {
-                for (int32_t dy = 0; dy < h; ) {
-                    int32_t ch = h - dy;
-                    if (ch > 4) ch = 4;
-                    draw_solid(fb, rd_a, rd_p, cx - hw, y0 + dy, hw << 1, ch);
-                    dy += ch;
-                }
-            }
+            if (r >= wide_from)
+                fill_rows(fb, rd_a, rd_p, cx - hw, y0, hw << 1, h);
             /* Pit lane: asphalt continues over the right shoulder */
             if (fl & FL_PIT) {
                 int32_t full = (hw >> 1) + (hw >> 4) + 4;     /* out to X ~ 200 */
                 int32_t from = cx + hw;
-                if (fl & FL_WALL) {          /* the right curb stays: it is the divider */
+                uint32_t ramp = (fl >> FL_PIT_SHIFT) & 7u;
+                bool wall = (ramp == 5u);
+                if (wall) {                  /* the right curb stays: it is the divider */
                     int32_t cw = (hw >> 3) + 1;
                     from += cw;
                     full -= cw;
+                    ramp = 4u;
                 }
-                uint32_t ramp = (fl >> FL_PIT_SHIFT) & 7u;
                 int32_t pit_w = (ramp == 4u) ? full :
                                 (ramp == 2u) ? (full >> 1) :
                                 (ramp == 1u) ? (full >> 2) :
@@ -929,12 +934,7 @@ static void render_race(uint32_t fb) {
                         draw_solid(fb, rd_a, rd_p, from, y0, pit_w, 1);
                     }
                 } else {
-                    for (int32_t dy = 0; dy < h; ) {
-                        int32_t ch = h - dy;
-                        if (ch > 4) ch = 4;
-                        draw_solid(fb, rd_a, rd_p, from, y0 + dy, pit_w, ch);
-                        dy += ch;
-                    }
+                    fill_rows(fb, rd_a, rd_p, from, y0, pit_w, h);
                 }
             }
         }
@@ -965,17 +965,12 @@ static void render_race(uint32_t fb) {
                 }
             }
         } else {
-            for (int32_t dy = 0; dy < h; ) {
-                int32_t ch = h - dy;
-                if (ch > 4) ch = 4;
-                draw_solid(fb, STRIPE_WHITE_ADDR, STRIPE_WHITE_PALETTE_ADDR, lx, y0 + dy, ew, ch);
-                draw_solid(fb, STRIPE_WHITE_ADDR, STRIPE_WHITE_PALETTE_ADDR, rx, y0 + dy, ew, ch);
-                if (!(ROW_FL[r] & FL_STRIPE)) {
-                    int32_t sw = (hw >> 4) + 1;
-                    draw_solid(fb, STRIPE_WHITE_ADDR, STRIPE_WHITE_PALETTE_ADDR,
-                               cx - (sw >> 1), y0 + dy, sw, ch);
-                }
-                dy += ch;
+            fill_rows(fb, STRIPE_WHITE_ADDR, STRIPE_WHITE_PALETTE_ADDR, lx, y0, ew, h);
+            fill_rows(fb, STRIPE_WHITE_ADDR, STRIPE_WHITE_PALETTE_ADDR, rx, y0, ew, h);
+            if (!(ROW_FL[r] & FL_STRIPE)) {
+                int32_t sw = (hw >> 4) + 1;
+                fill_rows(fb, STRIPE_WHITE_ADDR, STRIPE_WHITE_PALETTE_ADDR,
+                          cx - (sw >> 1), y0, sw, h);
             }
         }
     }
@@ -990,7 +985,7 @@ static void render_race(uint32_t fb) {
         if (cx + hw <= 0 || cx - hw >= 320 || cx < -400) continue;
         int32_t idx = hw >> 1;
         if (idx > 55) idx = 55;
-        if (fl & FL_CHECK) idx += 56;
+        if ((fl >> FL_PIT_SHIFT) & 1u) idx += 56;
         ppu_set_pal(CHECKER_LINE_PALETTE_ADDR);
         ppu_load_buf(CHECKER_LINE_ADDR + (uint32_t)((idx << 5) - idx), CHECKER_LINE_WIDTH);
         int32_t y0 = ROW_Y[r];
@@ -1028,10 +1023,10 @@ static void render_race(uint32_t fb) {
         if (py - 36 >= pclip) continue;    /* tallest prop is 36 px: totally hidden behind crest */
         int32_t cx = ROW_CX[r];
         int32_t side = (r * (PROP_SIDE_X * 9)) >> 10;
-        int32_t loc_c = ROW_CV[r];
+        uint8_t fl = ROW_FL[r];
 
         /* Warning signs on the OUTSIDE of real curves (arrow mirrored on left curves), trees elsewhere */
-        const Sprite *lp = (loc_c > 32) ? sign_for_row(r) : tree_for_row(r);
+        const Sprite *lp = (fl & FL_CURVE_R) ? sign_for_row(r) : tree_for_row(r);
 
         draw_sprite_clipped(fb, lp, cx - side - ((int32_t)lp->w >> 1), py - (int32_t)lp->h, pclip, 0);
 
@@ -1046,8 +1041,8 @@ static void render_race(uint32_t fb) {
             draw_sprite_clipped(fb, psign, cx + side - ((int32_t)psign->w >> 1),
                                 py - (int32_t)psign->h, pclip, 0);
         } else {
-            uint32_t rflip = (loc_c < -32) ? 1u : 0u;
-            const Sprite *rp = rflip ? sign_for_row(r) : ((loc_c > 32) ? tree_for_row(r) : lp);
+            uint32_t rflip = (fl & FL_CURVE_L) ? 1u : 0u;
+            const Sprite *rp = rflip ? sign_for_row(r) : ((fl & FL_CURVE_R) ? tree_for_row(r) : lp);
             draw_sprite_clipped(fb, rp, cx + side - ((int32_t)rp->w >> 1), py - (int32_t)rp->h, pclip, rflip);
         }
     }

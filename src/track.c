@@ -141,7 +141,3 @@ uint8_t track_sky_color(uint8_t track_id) {
 bool track_is_pit_z(int32_t lap_units) {
     return (lap_units >= PIT_START_U && lap_units <= PIT_END_U);
 }
-
-bool track_is_start_line(int32_t lap_units) {
-    return (lap_units < 28 || lap_units >= (TRACK_LEN_UNITS - 20));
-}

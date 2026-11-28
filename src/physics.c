@@ -99,7 +99,6 @@ void game_start_race(void) {
     g.speed = 0;
     g.steer = 0;
     g.horizon_fp = 0;
-    g.hill_y_fp = 0;
     g.gear = 1;
     g.nitros = 3;
     g.nitro_timer = 0;
@@ -173,28 +172,12 @@ void game_update_title(uint32_t edge) {
     }
 }
 
-static void update_horizon_and_hill(int16_t cur_curve_fp) {
+static void update_horizon(int16_t cur_curve_fp) {
     /* Smooth parallax scroll: right curve (positive) scrolls background left (increases offset) */
     int32_t scroll = (((int32_t)cur_curve_fp * (int32_t)(g.speed >> 4)) >> 4) + ((int32_t)g.steer >> 1);
     g.horizon_fp += scroll;
     while (g.horizon_fp < 0)               g.horizon_fp += HORIZON_WRAP_FP;
     while (g.horizon_fp >= HORIZON_WRAP_FP) g.horizon_fp -= HORIZON_WRAP_FP;
-
-    /* Sample slope at the car's position so the horizon matches the pitch */
-    int16_t ahead_c = 0, ahead_h = 0;
-    track_sample_smooth(g.sel_track, g.player_z >> 4, &ahead_c, &ahead_h);
-    (void)ahead_c;
-    int16_t target_hill = (int16_t)(-ahead_h);
-    if (target_hill < -(10 << 4)) target_hill = -(10 << 4);
-    if (target_hill >  (12 << 4)) target_hill =  (12 << 4);
-
-    if (g.hill_y_fp < target_hill) {
-        g.hill_y_fp += 3;
-        if (g.hill_y_fp > target_hill) g.hill_y_fp = target_hill;
-    } else if (g.hill_y_fp > target_hill) {
-        g.hill_y_fp -= 3;
-        if (g.hill_y_fp < target_hill) g.hill_y_fp = target_hill;
-    }
 }
 
 /* Z of the finish line of the whole race */
@@ -374,7 +357,7 @@ void game_update_race(uint32_t btn, uint32_t edge) {
     if (g.player_x < -185) g.player_x = -185;
     if (g.player_x >  185) g.player_x =  185;
 
-    update_horizon_and_hill(cur_curve_fp);
+    update_horizon(cur_curve_fp);
 
     /* Advance along track */
     g.player_z += (g.speed >> 2);
@@ -537,7 +520,7 @@ void game_update_finish(uint32_t edge) {
         int16_t c_fp = 0, h_fp = 0;
         track_sample_smooth(g.sel_track, g.player_z >> 4, &c_fp, &h_fp);
         (void)h_fp;
-        update_horizon_and_hill(c_fp);
+        update_horizon(c_fp);
         g.player_z += (g.speed >> 2);
     }
     if (g.steer > 0) g.steer--;

@@ -150,7 +150,6 @@ typedef struct {
     int16_t  speed;         /* 0..640 */
     int16_t  steer;         /* Smooth steer angle: -STEER_MAX..+STEER_MAX */
     int32_t  horizon_fp;    /* Horizon scroll in << 4 pixels (0..HORIZON_WRAP_FP-1) */
-    int16_t  hill_y_fp;     /* Vertical horizon offset in << 4 pixels */
 
     uint8_t  gear;
     uint8_t  nitros;
