@@ -1,3 +1,5 @@
+/* Smaller code: the 32 KiB program RAM is the tightest budget of this game */
+#pragma GCC optimize ("no-tree-loop-im", "no-move-loop-invariants", "no-caller-saves", "no-tree-pre", "no-tree-forwprop")
 #include "game.h"
 #include "track.h"
 #include "console.h"
@@ -20,7 +22,6 @@ static const uint32_t FB_ADDR[2] = { 0x00A080u, 0x018180u };
 #define TREE_WORLD_W 40
 #define SIGN_WORLD_W 34
 #define GRASS_BLOCK_MAX 4  /* keep PPU buffers small (timing model charges stale lengths) */
-#define PROP_SIDE_X  158    /* lateral distance of props from the road centre */
 
 /*
  * Per-row road data of the current frame, indexed by r = screen row below the
@@ -79,7 +80,7 @@ typedef struct {
 /*
  * Car sprite pose indices:
  *   0 = STRAIGHT, 1 = LEFT_1, 2 = RIGHT_1, 3 = LEFT_2, 4 = RIGHT_2,
- *   5 = MID, 6 = FAR, 7 = SIDE
+ *   5 = SIDE (MID and FAR live only in CAR_TIER)
  *
  * NOTE: The original PNGs named R1/R2 show the left flank (car turning LEFT)
  * and L1/L2 show the right flank (car turning RIGHT). Mapping them cleanly
@@ -91,20 +92,19 @@ enum {
     POSE_RIGHT_1  = 2,
     POSE_LEFT_2   = 3,
     POSE_RIGHT_2  = 4,
-    POSE_MID      = 5,
-    POSE_FAR      = 6,
-    POSE_SIDE     = 7
+    POSE_SIDE     = 5
 };
+#define TIER_FAR 4
 
-static const Sprite CAR_SPR[NUM_CARS][8] = {
+static const Sprite CAR_SPR[NUM_CARS][6] = {
     { SPR(CAR_RED_S),    SPR(CAR_RED_R1),    SPR(CAR_RED_L1),    SPR(CAR_RED_R2),
-      SPR(CAR_RED_L2),   SPR(CAR_RED_MID),   SPR(CAR_RED_FAR),   SPR(CAR_RED_SIDE) },
+      SPR(CAR_RED_L2),     SPR(CAR_RED_SIDE) },
     { SPR(CAR_WHITE_S),  SPR(CAR_WHITE_R1),  SPR(CAR_WHITE_L1),  SPR(CAR_WHITE_R2),
-      SPR(CAR_WHITE_L2), SPR(CAR_WHITE_MID), SPR(CAR_WHITE_FAR), SPR(CAR_WHITE_SIDE) },
+      SPR(CAR_WHITE_L2), SPR(CAR_WHITE_SIDE) },
     { SPR(CAR_PURPLE_S), SPR(CAR_PURPLE_R1), SPR(CAR_PURPLE_L1), SPR(CAR_PURPLE_R2),
-      SPR(CAR_PURPLE_L2),SPR(CAR_PURPLE_MID),SPR(CAR_PURPLE_FAR),SPR(CAR_PURPLE_SIDE) },
+      SPR(CAR_PURPLE_L2), SPR(CAR_PURPLE_SIDE) },
     { SPR(CAR_BLUE_S),   SPR(CAR_BLUE_R1),   SPR(CAR_BLUE_L1),   SPR(CAR_BLUE_R2),
-      SPR(CAR_BLUE_L2),  SPR(CAR_BLUE_MID),  SPR(CAR_BLUE_FAR),  SPR(CAR_BLUE_SIDE) }
+      SPR(CAR_BLUE_L2),   SPR(CAR_BLUE_SIDE) }
 };
 
 /* Rival size ladder (pre-scaled PNGs, widest first) for smooth distance scaling */
@@ -252,6 +252,16 @@ static void fill_rows(uint32_t fb, uint32_t addr, uint32_t pal,
     }
 }
 
+static __attribute__((noinline))
+void draw_red(uint32_t fb, int32_t x, int32_t y, int32_t w, int32_t h) {
+    draw_solid(fb, BAR_RED_ADDR, BAR_RED_PALETTE_ADDR, x, y, w, h);
+}
+
+static __attribute__((noinline))
+void draw_green(uint32_t fb, int32_t x, int32_t y, int32_t w, int32_t h) {
+    draw_solid(fb, BAR_GREEN_ADDR, BAR_GREEN_PALETTE_ADDR, x, y, w, h);
+}
+
 static void draw_panel(uint32_t fb, int32_t x, int32_t y, int32_t w, int32_t h) {
     while (h > 0) {
         int32_t ch = (h > 22) ? 22 : h;
@@ -298,9 +308,9 @@ static void render_fps(uint32_t fb, int32_t x, int32_t y) {
     draw_panel(fb, x, y, 22, 13);
     draw_number(fb, (int32_t)g.fps, x + 4, y + 2, 2);
     if (g.fps >= 25) {
-        draw_solid(fb, BAR_GREEN_ADDR, BAR_GREEN_PALETTE_ADDR, x + 2, y + 11, 18, 2);
+        draw_green(fb, x + 2, y + 11, 18, 2);
     } else {
-        draw_solid(fb, BAR_RED_ADDR, BAR_RED_PALETTE_ADDR, x + 2, y + 11, 18, 2);
+        draw_red(fb, x + 2, y + 11, 18, 2);
     }
 }
 
@@ -323,10 +333,10 @@ static void render_title(uint32_t fb) {
     /* Selected car stat bars (Speed / Accel / Grip / Fuel Economy) */
     const CarSpec *sp = &CAR_SPECS[g.sel_car];
     int32_t stats[4] = {
-        ((int32_t)(sp->max_speed - 420) * 60) / 105,
-        ((int32_t)(sp->accel - 5) * 60) / 7,
-        ((int32_t)(sp->grip  - 6) * 60) / 7,
-        ((int32_t)(7 - sp->fuel_burn) * 60) / 5
+        ((sp->max_speed - 420) * 37) >> 6,
+        (sp->accel - 5) * 9,
+        (sp->grip  - 6) * 9,
+        (8 - sp->fuel_burn) * 12
     };
     static const char *const STAT_NAMES[4] = { "SPEED", "ACCEL", "GRIP", "FUEL" };
 
@@ -338,16 +348,16 @@ static void render_title(uint32_t fb) {
         int32_t y = 129 + i * 9;
         draw_text(fb, STAT_NAMES[i], 18, y);
         draw_solid(fb, ROAD_DARK_ADDR, ROAD_DARK_PALETTE_ADDR, 58, y + 3, 60, 3);
-        draw_solid(fb, BAR_GREEN_ADDR, BAR_GREEN_PALETTE_ADDR, 58, y + 3, w,  3);
+        draw_green(fb, 58, y + 3, w,  3);
     }
 
     /* Race setup: one row per option, the selected one is marked */
     draw_panel(fb, 132, 97, 174, 69);
-    static const char *const MENU_NAMES[MENU_ROWS] = { "CAR", "TRACK", "LAPS", "RIVALS", "GEARS" };
+    static const char *const MENU_NAMES[MENU_ROWS] = { "CAR", "TRACK", "LAPS", "RIVALS", "ASSIST" };
     for (int i = 0; i < MENU_ROWS; i++) {
         int32_t y = 103 + i * 12;
         if (i == g.menu_row)
-            draw_solid(fb, BAR_RED_ADDR, BAR_RED_PALETTE_ADDR, 136, y + 2, 4, 5);
+            draw_red(fb, 136, y + 2, 4, 5);
         draw_text(fb, MENU_NAMES[i], 144, y);
     }
     draw_text(fb, CAR_NAMES[g.sel_car], 200, 103);
@@ -355,7 +365,7 @@ static void render_title(uint32_t fb) {
     draw_text(fb, TRACK_NAMES[g.sel_track], 224, 115);
     draw_number(fb, g.total_laps, 200, 127, 1);
     draw_number(fb, g.num_rivals, 200, 139, 1);
-    draw_text(fb, g.manual_gear ? "MANUAL" : "AUTO", 200, 151);
+    draw_text(fb, g.assist ? "ON" : "OFF", 200, 151);
 
     /* Blinking START prompt */
     if ((g.frame & 31u) < 22u) {
@@ -414,15 +424,11 @@ static void render_hud_top(uint32_t fb) {
 
     int32_t rpm_w = ((int32_t)g.speed * 64) / 520;
     if (rpm_w > 64) rpm_w = 64;
-    if (g.manual_gear && g.gear < 5 &&
-        g.speed >= 90 + mul_small((int32_t)g.gear, 82u) && (g.frame & 4u)) {
-        rpm_w = 64;
-    }
     if (rpm_w > 48) {
-        draw_solid(fb, BAR_GREEN_ADDR, BAR_GREEN_PALETTE_ADDR, 246, 8, 48, 6);
-        draw_solid(fb, BAR_RED_ADDR,   BAR_RED_PALETTE_ADDR,   294, 8, rpm_w - 48, 6);
+        draw_green(fb, 246, 8, 48, 6);
+        draw_red(fb, 294, 8, rpm_w - 48, 6);
     } else if (rpm_w > 0) {
-        draw_solid(fb, BAR_GREEN_ADDR, BAR_GREEN_PALETTE_ADDR, 246, 8, rpm_w, 6);
+        draw_green(fb, 246, 8, rpm_w, 6);
     }
 
 }
@@ -447,6 +453,22 @@ static void render_hud_side(uint32_t fb) {
     render_fps(fb, 294, 24);
 }
 
+/* Corner warning: the sign points the way and the digit is the sharpness (3..6).
+   When braking must start, a red bar and a blinking BRAKE appear. */
+static void render_warning(uint32_t fb) {
+    if (!g.warn_level) return;
+    const Sprite *s = &SIGN_TIER[1];
+    draw_panel(fb, 132, 24, 36, 22);
+    draw_sprite_clipped(fb, s, 144 - ((int32_t)s->w >> 1), 45 - (int32_t)s->h, 180,
+                        g.warn_dir < 0);
+    draw_number(fb, g.warn_sharp, 158, 31, 1);
+    if (g.warn_level == 2 && (g.frame & 4u) == 0) {
+        draw_red(fb, 126, 48, 48, 6);
+        draw_red(fb, 126, 54, 48, 6);
+        draw_text(fb, "BRAKE", 133, 49);
+    }
+}
+
 /* ===== Starting countdown lights ===== */
 static void render_countdown(uint32_t fb) {
     draw_panel(fb, 124, 34, 72, 26);
@@ -457,7 +479,7 @@ static void render_countdown(uint32_t fb) {
     else if (g.count_timer <= 60) { lit = 2; digit = 2; }
 
     for (int i = 0; i < lit; i++) {
-        draw_solid(fb, BAR_RED_ADDR, BAR_RED_PALETTE_ADDR, 130 + i * 14, 42, 10, 10);
+        draw_red(fb, 130 + i * 14, 42, 10, 10);
     }
     draw_number(fb, digit, 178, 42, 1);
 }
@@ -493,7 +515,7 @@ static void draw_options(uint32_t fb, const char *const *names, int n, int sel,
                          int32_t x, int32_t y) {
     for (int i = 0; i < n; i++, y += 12) {
         if (i == sel)
-            draw_solid(fb, BAR_RED_ADDR, BAR_RED_PALETTE_ADDR, x - 8, y + 2, 4, 5);
+            draw_red(fb, x - 8, y + 2, 4, 5);
         draw_text(fb, names[i], x, y);
     }
 }
@@ -512,9 +534,9 @@ static void render_results(uint32_t fb) {
         bool you = (id == RESULT_PLAYER);
         uint32_t car = you ? g.sel_car : g.rivals[id].car_id;
         if (you)
-            draw_solid(fb, BAR_RED_ADDR, BAR_RED_PALETTE_ADDR, 52, y + 3, 4, 9);
+            draw_red(fb, 52, y + 3, 4, 9);
         draw_number(fb, i + 1, 62, y + 3, 1);
-        draw_sprite(fb, &CAR_SPR[car][POSE_FAR], 78, y);
+        draw_sprite(fb, &CAR_TIER[car][TIER_FAR], 78, y);
         draw_text(fb, you ? "YOU" : CAR_NAMES[car], 112, y + 3);
         draw_time(fb, you ? g.race_time_cs : g.rivals[id].finish_cs, 226, y + 3);
     }
@@ -1001,7 +1023,7 @@ static void render_race(uint32_t fb) {
     }
 
     /*
-     * World-anchored roadside props every 64 units, back-to-front.
+     * World-anchored roadside props (see track_prop_at), back-to-front.
      * Each prop is projected with its own exact Z and clipped by the hill crest.
      */
     static const Sprite s_pit_w        = SPR(PIT_WALL);
@@ -1010,14 +1032,14 @@ static void render_race(uint32_t fb) {
     static const Sprite s_pit_sign_far = SPR(SIGN_PIT_FAR);
 
     int32_t near_z = (int32_t)ROW_Z[rbot];
-    int32_t first_k = (cam_z + near_z + 63) >> 6;
-    int32_t last_k  = (cam_z + PROP_FAR) >> 6;
-    int32_t prop_lap_u = (last_k << 6) % TRACK_LEN_UNITS;
+    int32_t first_k = (cam_z + near_z + (PROP_STEP_U - 1)) >> 7;
+    int32_t last_k  = (cam_z + PROP_FAR) >> 7;
+    int32_t prop_lap_u = (last_k << 7) % TRACK_LEN_UNITS;
     if (prop_lap_u < 0) prop_lap_u += TRACK_LEN_UNITS;
 
-    for (int32_t k = last_k; k >= first_k; k--, prop_lap_u -= 64) {
+    for (int32_t k = last_k; k >= first_k; k--, prop_lap_u -= PROP_STEP_U) {
         if (prop_lap_u < 0) prop_lap_u += TRACK_LEN_UNITS;
-        int32_t prop_z = k << 6;
+        int32_t prop_z = k << 7;
         int32_t dz = prop_z - cam_z;
         if (dz <= 0) continue;
         int32_t r = row_for_dz(dz);
@@ -1027,27 +1049,29 @@ static void render_race(uint32_t fb) {
         if (py - 36 >= pclip) continue;    /* tallest prop is 36 px: totally hidden behind crest */
         int32_t cx = ROW_CX[r];
         int32_t side = (r * (PROP_SIDE_X * 9)) >> 10;
-        uint8_t fl = ROW_FL[r];
+        bool pit = track_is_pit_z(prop_lap_u);
 
-        /* Warning signs on the OUTSIDE of real curves (arrow mirrored on left curves), trees elsewhere */
-        const Sprite *lp = (fl & FL_CURVE_R) ? sign_for_row(r) : tree_for_row(r);
+        int both = track_props_at(g.sel_track, prop_z, prop_lap_u);
+        for (int dir = -1; dir <= 1; dir += 2, both >>= 2) {
+            int kind = both & 3;
+            if (!kind) continue;
+            /* braking marker: arrow mirrored when the corner turns left (sign on the right) */
+            const Sprite *p = (kind == PROP_SIGN) ? sign_for_row(r) : tree_for_row(r);
+            draw_sprite_clipped(fb, p, cx + (dir < 0 ? -side : side) - ((int32_t)p->w >> 1),
+                                py - (int32_t)p->h, pclip, (kind == PROP_SIGN && dir > 0));
+        }
 
-        draw_sprite_clipped(fb, lp, cx - side - ((int32_t)lp->w >> 1), py - (int32_t)lp->h, pclip, 0);
-
-        if (track_is_pit_z(prop_lap_u)) {
+        if (pit) {
             if (r >= 40) {
                 const Sprite *pspr = (k & 1) ? &s_pit_w : &s_pit_l;
-                int32_t pit_x = (r * ((PROP_SIDE_X + 74) * 9)) >> 10;   /* beyond the lane */
+                int32_t pit_x = (r * (232 * 9)) >> 10;                  /* beyond the lane */
                 draw_sprite_clipped(fb, pspr, cx + pit_x - ((int32_t)pspr->w >> 1), py - (int32_t)pspr->h, pclip, 0);
             }
         } else if (prop_lap_u >= PIT_START_U - 256 && prop_lap_u < PIT_START_U) {
             const Sprite *psign = (r >= 26) ? &s_pit_sign : &s_pit_sign_far;
-            draw_sprite_clipped(fb, psign, cx + side - ((int32_t)psign->w >> 1),
+            int32_t px_side = (r * (158 * 9)) >> 10;
+            draw_sprite_clipped(fb, psign, cx + px_side - ((int32_t)psign->w >> 1),
                                 py - (int32_t)psign->h, pclip, 0);
-        } else {
-            uint32_t rflip = (fl & FL_CURVE_L) ? 1u : 0u;
-            const Sprite *rp = rflip ? sign_for_row(r) : ((fl & FL_CURVE_R) ? tree_for_row(r) : lp);
-            draw_sprite_clipped(fb, rp, cx + side - ((int32_t)rp->w >> 1), py - (int32_t)rp->h, pclip, rflip);
         }
     }
 
@@ -1075,7 +1099,6 @@ static void render_race(uint32_t fb) {
     else if (g.steer >= 10) pose = POSE_RIGHT_2;
     else if (g.steer >= 3)  pose = POSE_RIGHT_1;
 
-    bool drifting = (g.steer <= -11 || g.steer >= 11);
     bool offroad  = !g.in_pit && (g.player_x < -124 || g.player_x > 124);
     bool on_curb  = !offroad && !g.in_pit && (g.player_x < -112 || g.player_x > 112);
 
@@ -1098,8 +1121,8 @@ static void render_race(uint32_t fb) {
     int32_t px = ps_cx - (ps_w >> 1);                   /* visible left edge */
     int32_t py = CAR_ROW_Y + 1 - (int32_t)ps->h + shake_y;
 
-    /* Tire smoke on hard cornering, sliding or offroad */
-    if ((offroad || drifting || g.sliding) && g.speed > 170) {
+    /* Tire smoke only means something: past the grip limit, or on the grass */
+    if (g.sliding || (offroad && g.speed > 170)) {
         static const Sprite s_smk1 = SPR(SMOKE_1);
         static const Sprite s_smk2 = SPR(SMOKE_2);
         const Sprite *sm = (g.frame & 4u) ? &s_smk1 : &s_smk2;
@@ -1112,8 +1135,8 @@ static void render_race(uint32_t fb) {
     /* Glowing brake lights when braking */
     if (g.braking) {
         int32_t by = py + (int32_t)ps->h - 11;
-        draw_solid(fb, BAR_RED_ADDR, BAR_RED_PALETTE_ADDR, px + 5, by, 6, 3);
-        draw_solid(fb, BAR_RED_ADDR, BAR_RED_PALETTE_ADDR, px + ps_w - 11, by, 6, 3);
+        draw_red(fb, px + 5, by, 6, 3);
+        draw_red(fb, px + ps_w - 11, by, 6, 3);
     }
 
     /* Twin nitro exhaust flames */
@@ -1136,6 +1159,7 @@ static void render_race(uint32_t fb) {
     }
 
     render_hud_side(fb);
+    if (g.state == STATE_RACE) render_warning(fb);
 
     if (g.state == STATE_COUNT) {
         render_countdown(fb);

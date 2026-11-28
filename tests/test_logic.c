@@ -1,6 +1,7 @@
 /* Testes de lógica (física/estados) no PC: compila physics.c e track.c sem a PPU.
    Rodar: python3 scripts/test_logic.py */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "game.h"
 #include "track.h"

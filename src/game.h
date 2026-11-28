@@ -28,7 +28,7 @@ enum {
 };
 
 /* Title menu rows (UP/DOWN selects, LEFT/RIGHT changes) */
-enum { MENU_CAR = 0, MENU_TRACK, MENU_LAPS, MENU_RIVALS, MENU_GEAR, MENU_ROWS };
+enum { MENU_CAR = 0, MENU_TRACK, MENU_LAPS, MENU_RIVALS, MENU_ASSIST, MENU_ROWS };
 
 /* Result screen options */
 enum { RESULT_RESTART = 0, RESULT_MENU };
@@ -61,22 +61,22 @@ enum { PAUSE_CONTINUE = 0, PAUSE_RESTART, PAUSE_MENU, PAUSE_ROWS };
 
 #define DEFAULT_LAPS      3
 #define MAX_LAPS          5
-#define TRACK_LEN_UNITS   3600
+#define TRACK_LEN_UNITS   9600
 #define TRACK_LEN         (TRACK_LEN_UNITS << 4)
-#define PIT_START_U       3100
-#define PIT_END_U         3520
+#define PIT_START_U       9100
+#define PIT_END_U         9520
 /* Pit lane: open ramps at both ends, a divider wall in the middle section */
-#define PIT_WALL_START_U  3180
-#define PIT_WALL_END_U    3440
+#define PIT_WALL_START_U  9180
+#define PIT_WALL_END_U    9440
 #define PIT_DIVIDER_X     138   /* beyond this (inside the zone) = in the pit lane */
 #define PIT_ROAD_MAX_X    128   /* the wall keeps road cars at or below this ... */
 #define PIT_LANE_MIN_X    150   /* ... and pit-lane cars at or above this */
 #define PIT_LANE_X        170
 #define PIT_LIMIT         170   /* speed limiter inside the pit lane */
 #define PIT_REFUEL        8     /* fuel per 30 Hz tick (fuel only, no nitro) */
-#define FUEL_TICK_MASK    3u    /* one burn every 4 ticks: ~2 laps per tank */
+#define FUEL_TICK_MASK    15u   /* one burn every 16 ticks: ~2 laps per tank */
 #define FUEL_WARN         450   /* blink PIT while about one lap of fuel is left */
-#define RIVAL_BURN        3
+#define RIVAL_BURN        4
 #define RIVAL_PIT_FUEL    620   /* more than the worst-case lap: pit if below */
 #define RIVAL_LAST_FUEL   120   /* on the last lap only a nearly empty rival stops */
 
@@ -89,6 +89,32 @@ enum { PIT_NONE = 0, PIT_ENTERING, PIT_REFUELING, PIT_EXITING };
 
 #define ROAD_HALF_WORLD   128
 #define STEER_MAX         16
+
+/* Roadside limits (world X) */
+#define PROP_SIDE_X       210   /* trees and signs stand this far from the centre */
+#define PROP_HIT_X        192   /* the car touches them from here */
+#define CAR_MAX_X         230
+#define PIT_LANE_MAX_X    200
+
+/*
+ * Grip model (one limit per corner). "w" is (speed >> 3) squared, so no square
+ * root or division is needed: the cornering load is |curve * 16| * w, and braking
+ * at a constant rate d lowers w by 2 * d per world unit travelled.
+ * Lateral values are in quarter units per tick.
+ */
+#define STEER_AUTH        34    /* lateral rate at full lock */
+#define GRIP_PUSH         27    /* outward push at the limit (load >> 12) */
+#define GRIP_SQUEAL       23    /* tyres start to complain (~85 % of the limit) */
+#define GRIP_PUSH_MAX     72
+#define BRAKE_STEP        8     /* speed per tick with the brake pressed */
+#define BRAKE_GRIP_PUSH   20    /* braking hard costs ~25 % of the cornering grip */
+#define BRAKE_STEER_AUTH  26
+#define ASSIST_TRIM       8     /* assist aims at w * (64 - 8) / 64 = 93 % of safe speed */
+#define ASSIST_PLAN_DECEL 5     /* ... and plans a gentler braking than the maximum */
+#define ASSIST_BRAKE_STEP 6
+#define HIT_TICKS         28
+#define WARN_AHEAD_U      768   /* corner sign on the HUD from this far */
+#define W_FREE            30000 /* "no limit" */
 #define HORIZON_WRAP_PX   504
 #define HORIZON_WRAP_FP   (HORIZON_WRAP_PX << 4)
 
@@ -131,7 +157,7 @@ typedef struct {
     uint8_t  state;
     uint8_t  sel_car;
     uint8_t  sel_track;
-    uint8_t  manual_gear;
+    uint8_t  assist;        /* brake assist on/off (gears are always automatic) */
     uint8_t  menu_row;
     uint8_t  total_laps;    /* 1..MAX_LAPS */
     uint8_t  num_rivals;    /* 1..MAX_RIVALS: only rivals[0..num_rivals-1] race */
@@ -169,13 +195,18 @@ typedef struct {
     uint32_t pause_start_cs;
     uint8_t  result_order[MAX_RIVALS + 1];   /* ids by place (RESULT_PLAYER = you) */
     uint8_t  hit_cooldown;
+    int8_t   prop_hit;      /* eases the car back after hitting a prop */
     uint8_t  bubble_id;
     uint16_t bubble_timer;
     uint8_t  in_pit;
     uint8_t  braking;
-    uint8_t  sliding;
+    uint8_t  sliding;       /* beyond the grip limit: running wide */
+    uint8_t  squeal;        /* close to the limit */
     uint8_t  draft;
-    uint8_t  shift_boost;
+    uint8_t  lat_rem;       /* sub-unit remainder of the lateral movement */
+    uint8_t  warn_level;    /* 0 none, 1 corner ahead, 2 brake now */
+    int8_t   warn_dir;      /* -1 left, +1 right */
+    uint8_t  warn_sharp;
 
     Rival    rivals[MAX_RIVALS];
 } GameCtx;
@@ -190,6 +221,14 @@ void game_update_title(uint32_t edge);
 void game_update_race(uint32_t btn, uint32_t edge);
 void game_update_finish(uint32_t edge);
 void game_update_pause(uint32_t edge);
+
+/* Safe speed of a corner of this sharpness (1..6), as w = (speed >> 3)^2 */
+int32_t drive_corner_w(uint8_t car, int sharp);
+/*
+ * Highest w allowed at lap_u so that every corner ahead can still be reached at
+ * its safe speed (lowered by trim/64 of w) braking `decel` per tick.
+ */
+int32_t drive_allow_w(uint8_t car, uint8_t track, int32_t lap_u, int trim, int decel);
 
 /* ===== Rendering & hardware PPU/controller (render.c) ===== */
 uint32_t hw_read_buttons(void);

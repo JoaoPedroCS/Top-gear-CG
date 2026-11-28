@@ -1,4 +1,15 @@
-# Estado do trabalho — 27/11/2026
+# Estado do trabalho — 28/11/2026
+
+## Direção e física (branch `melhorias`, sem push)
+Spec: `docs/superpowers/specs/2026-11-28-driving-physics-design.md`.
+- Limite único de aderência com subesterço; assistência de freio no lugar do câmbio manual (padrão ON); aviso de curva no HUD e placas antes das curvas; árvores esparsas e afastadas, batidas leves; voltas de 9600 unidades (~50–60 s); rivais freiam para as curvas.
+- Pilotos automáticos (16 combinações pista × carro): assistido nunca sai da pista; sem assistência com freio tardio é 3,4–6,1% mais rápido; sem frear sai nas curvas.
+- RAM: **76 B livres** (a meta de ~500 B de folga **não** foi atingida). Pior quadro no emulador: **32,9 de 33,3 ms** (antes 30,9).
+- **Falta:** jogar de verdade para ajustar a sensação; testar na FPGA (folga de tempo pequena).
+
+---
+
+# Histórico — 27/11/2026
 
 ## Onde parou
 - **Fase 0** do `PLANO_DE_MELHORIAS.md`: concluída (commit `v0`).

@@ -9,8 +9,8 @@ Instruções objetivas para agentes que forem manter ou evoluir este projeto.
 ## Mapa de arquivos
 - `src/main.c` — loop principal, entrada, atualização de áudio (`riscplay_audio_update_time`) e cálculo de FPS via `hw_read_time_cs()`.
 - `src/game.h` — `GameCtx g`, constantes, macros de botões (`BTN_*`) e protótipos.
-- `src/track.h` / `src/track.c` — 4 pistas (`3600` unidades cada) e `track_sample_smooth()` (interpolação de 64 unidades usando apenas shifts).
-- `src/physics.c` — física do jogador, esterço suave (`-16..+16`), força centrífuga, combustível, pit stop, IA dos rivais e colisões.
+- `src/track.h` / `src/track.c` — 4 pistas (`9600` unidades, 20 segmentos de 3 bytes `{comprimento/16, curva, relevo}`), `track_sample_smooth()` (transição de 128 unidades só com shifts) e `track_props_at()` (árvores a cada 256, 3 placas antes de curvas ≥ 3; **física e desenho usam a mesma função**). Curvas 5–6 vêm sempre depois de reta (testado).
+- `src/physics.c` — física do jogador, esterço (`-16..+16`, mais lento em alta), **limite único de aderência** (`w = (speed>>3)²`; `drive_corner_w()`/`drive_allow_w()` alimentam subesterço, assistência de freio, aviso de curva, canto de pneu e rivais — constantes em `game.h`), combustível, pit stop, IA dos rivais e colisões.
 - `src/render.c` — único arquivo de `src/` que inclui `console.h`; projeção em perspectiva real (1 linha de tela = 1 linha de pista, `z = PROJ_K / r`, descritor `Sprite` compacto de 8 bytes acessado via `SP_ADDR`/`SP_PAL`), batching na PPU, props/rivais projetados pelo `Z` exato com escala por degraus de sprites e recorte por crista, HUD, contador de FPS e telas de título/largada/chegada.
 - `src/console.h`, `src/riscplay_audio.*`, `src/linker.ld`, `src/startup.S` — SDK oficial do Riscplay (**não alterar**).
 - `assets/sprites/` + `assets/manifest.json` — PNGs (máx. `127×127`). O `manifest.json` lista só o que vai para a SDRAM (80 assets; o Studio aceita no máximo **128**).
@@ -27,6 +27,7 @@ Instruções objetivas para agentes que forem manter ou evoluir este projeto.
 ## Regras importantes
 1. **Nunca quebre o entregável Riscplay:** qualquer ajuste de plataforma Linux fica exclusivamente em `native/`. `src/` deve continuar 100% compatível com o `server.py` do Riscplay Studio (`RV32I/ILP32`, `dirty: false`).
 2. **`console.h` define funções não-`static`:** inclua `console.h` **somente em `src/render.c`**.
+2b. **RAM quase no limite** (~100 B livres): `physics.c`, `render.c` e `track.c` usam `#pragma GCC optimize` para encolher; fora dos laços quentes prefira `*` (rotina compartilhada) a `mul_small` (inline). Meça com `build.py` a cada mudança.
 3. **Sem divisão/multiplicação cara em loops críticos:** o DRV32 é `RV32I` puro (~2 M instr/s no Studio) — prefira bitshifts, a tabela `ROW_Z`, `row_for_dz()` (busca binária) e `mul_small(a, b)` com `b` pequeno e não-negativo.
 3b. **Profundidade:** `g.player_z` é a posição real do carro (traseira). A câmera fica `PROJ_K / (CAR_ROW_Y - horizonte)` unidades atrás. Ranking, voltas, colisões e a linha de chegada usam esse mesmo `Z` — não reintroduza offsets só visuais.
 3c. **Dados por linha:** `ROW_CX/ROW_FL/ROW_Y/ROW_H/ROW_CLIP` são indexados por `r` (y base = `BASE_HORIZON + r`, com deslocamento vertical por relevo em `ROW_Y` e oclusão por crista em `ROW_H`/`ROW_CLIP`; meia-largura `ROW_HALF_W(r)`). Não há `ROW_CV`: a classe da curva vai em `ROW_FL` (`FL_CURVE_R`/`FL_CURVE_L`), a mureta do pit vai como código de rampa `5` nos bits `FL_PIT_SHIFT`, e a fase quadriculada da largada usa `FL_CHECK_START`. Não crie vetores paralelos desnecessários. Nos loops quentes use `ppu_span()`.

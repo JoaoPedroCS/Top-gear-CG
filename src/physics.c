@@ -1,3 +1,5 @@
+/* Smaller code: the 32 KiB program RAM is the tightest budget of this game */
+#pragma GCC optimize ("no-tree-loop-im", "no-move-loop-invariants", "no-caller-saves", "no-tree-pre", "no-tree-forwprop")
 #include "game.h"
 #include "track.h"
 #include "riscplay_audio.h"
@@ -6,15 +8,94 @@
 GameCtx g;
 
 const CarSpec CAR_SPECS[NUM_CARS] = {
-    { 490,  9, 10, 4 }, /* Red    - Cannibal   (balanced fast) */
-    { 470, 11, 12, 4 }, /* White  - Sidewinder (quick accel & grip) */
-    { 515,  8,  9, 5 }, /* Purple - Razor      (top speed) */
-    { 465, 10, 11, 3 }  /* Blue   - Weasel     (fuel economy & grip) */
+    { 490,  9, 10, 5 }, /* Red    - Cannibal   (balanced fast) */
+    { 470, 11, 12, 5 }, /* White  - Sidewinder (quick accel & grip) */
+    { 515,  8,  9, 6 }, /* Purple - Razor      (top speed) */
+    { 465, 10, 11, 4 }  /* Blue   - Weasel     (fuel economy & grip) */
 };
 
 static const int16_t RIVAL_LANES[3] = { -64, 0, 64 };
 /* Cruise speed per rival (kept in a narrow band so 5 rivals stay catchable) */
 static const int16_t RIVAL_PACE[MAX_RIVALS] = { 375, 401, 427, 388, 414 };
+
+/* Safe w per sharpness for the red car: |curve * 16| * w = 110592 at the limit */
+static const int16_t CORNER_W[7] = { W_FREE, 6912, 3456, 2304, 1728, 1382, 1152 };
+/* Grip of each car: bonus on the safe w (/32) and the matching cut of the load (/32) */
+static const int8_t GRIP_W_ADJ[NUM_CARS]    = { 0, 5, -2, 2 };
+static const int8_t GRIP_LOAD_ADJ[NUM_CARS] = { 0, 4, -2, 2 };
+
+/* a * adj for a small signed adj */
+static int32_t scale_adj(int32_t a, int adj) {
+    return (adj < 0) ? -((a) * ((-adj))) : ((a) * (adj));
+}
+
+int32_t drive_corner_w(uint8_t car, int sharp) {
+    int32_t w = CORNER_W[sharp];
+    return w + (scale_adj(w, GRIP_W_ADJ[car]) >> 5);
+}
+
+static __attribute__((noinline)) int32_t speed_w(int32_t speed) {
+    int32_t v = speed >> 3;
+    if (v < 0) v = 0;
+    return ((v) * (v));
+}
+
+static int32_t corner_limit(uint8_t car, int curve, int trim, int32_t dist, int decel) {
+    int sharp = (curve < 0) ? -curve : curve;
+    if (sharp < 2) return W_FREE;
+    int32_t w = drive_corner_w(car, sharp);
+    w -= ((w) * (trim)) >> 6;
+    return w + (dist > 0 ? ((dist) * ((decel << 1))) : 0);
+}
+
+int32_t drive_allow_w(uint8_t car, uint8_t track, int32_t lap_u, int trim, int decel) {
+    /*
+     * Start at the segment half a transition behind: the corner just left still
+     * pulls until then. A corner is at full strength around the middle of its
+     * transition, so `dist` is measured to there.
+     */
+    int32_t from = lap_u - (TRACK_BLEND_LEN >> 1);
+    if (from < 0) from += TRACK_LEN_UNITS;
+    if (from >= TRACK_LEN_UNITS) from -= TRACK_LEN_UNITS;
+    const TrackSegment *segs = track_segments(track);
+    int32_t start;
+    int idx = track_find_segment(segs, from, &start);
+    int32_t allow = W_FREE;
+
+    while (start - from < 1024) {
+        int32_t w = corner_limit(car, segs[idx].curve, trim, start - from, decel);
+        if (w < allow) allow = w;
+        start += SEG_LEN(segs[idx]);
+        if (++idx == TRACK_NUM_SEGS) idx = 0;
+    }
+    return allow;
+}
+
+/* HUD corner warning: which corner is coming and whether braking must start now */
+static void update_warning(int32_t lap_u) {
+    const TrackSegment *segs = track_segments(g.sel_track);
+    int32_t start;
+    int idx = track_find_segment(segs, lap_u, &start);
+    int32_t react = ((g.speed >> 4) * (3));            /* ~0.4 s of travel */
+    bool brake_now = g.speed > 150 && speed_w(g.speed) >
+                     drive_allow_w(g.sel_car, g.sel_track, lap_u + react, 0, BRAKE_STEP);
+
+    g.warn_level = 0;
+    while (start - lap_u <= WARN_AHEAD_U) {
+        int c = segs[idx].curve;
+        bool ahead = start + (TRACK_BLEND_LEN >> 1) > lap_u;
+        if ((c >= SHARP_WARN || c <= -SHARP_WARN) &&
+            (ahead || (brake_now && speed_w(g.speed) >
+                       drive_corner_w(g.sel_car, c > 0 ? c : -c)))) {
+            g.warn_level = brake_now ? 2 : 1;
+            g.warn_dir = (c > 0) ? 1 : -1;
+            g.warn_sharp = (uint8_t)(c > 0 ? c : -c);
+            return;
+        }
+        start += SEG_LEN(segs[idx]);
+        if (++idx == TRACK_NUM_SEGS) idx = 0;
+    }
+}
 
 static bool in_wall_section(int32_t lap_u) {
     return lap_u >= PIT_WALL_START_U && lap_u < PIT_WALL_END_U;
@@ -37,7 +118,7 @@ static void rival_pit_update(Rival *rv, int32_t lap_u) {
     switch (rv->pit_state) {
     case PIT_NONE:
         if (lap_u >= PIT_START_U - 320 && lap_u < PIT_START_U - 200) {
-            bool last_lap = rv->z >= mul_small(TRACK_LEN, (uint32_t)(g.total_laps - 1));
+            bool last_lap = rv->z >= ((TRACK_LEN) * ((g.total_laps - 1)));
             if (rv->fuel < (last_lap ? RIVAL_LAST_FUEL : RIVAL_PIT_FUEL))
                 rv->pit_state = PIT_ENTERING;
         }
@@ -72,11 +153,22 @@ static void trigger_bubble(uint8_t id, uint16_t frames) {
     g.bubble_timer = frames;
 }
 
+static __attribute__((noinline)) void crash_feedback(void) {
+    g.hit_cooldown = HIT_TICKS;
+    trigger_bubble(2, 85);
+    riscplay_audio_sfx_noise(2, 160, 12);
+}
+
+static __attribute__((noinline)) void tick_noise(uint32_t mask, uint8_t type,
+                                                 uint16_t ms, uint8_t vol) {
+    if ((g.tick & mask) == 0) riscplay_audio_sfx_noise(type, ms, vol);
+}
+
 void game_init(void) {
     g.state = STATE_TITLE;
     g.sel_car = 0;
     g.sel_track = 0;
-    g.manual_gear = 0;
+    g.assist = 1;
     g.menu_row = MENU_CAR;
     g.total_laps = DEFAULT_LAPS;
     g.num_rivals = DEFAULT_RIVALS;
@@ -91,7 +183,6 @@ void game_init(void) {
     g.braking = 0;
     g.sliding = 0;
     g.draft = 0;
-    g.shift_boost = 0;
 }
 
 void game_start_race(void) {
@@ -116,12 +207,15 @@ void game_start_race(void) {
     g.best_lap_cs = 0;
     g.menu_sel = 0;
     g.hit_cooldown = 0;
+    g.prop_hit = 0;
     g.bubble_timer = 0;
     g.in_pit = 0;
     g.braking = 0;
     g.sliding = 0;
+    g.squeal = 0;
     g.draft = 0;
-    g.shift_boost = 0;
+    g.lat_rem = 0;
+    g.warn_level = 0;
 
     uint8_t cid = 0;
     for (int i = 0; i < g.num_rivals; i++) {
@@ -158,7 +252,7 @@ static void menu_change(int dir) {
         if (v >= 1 && v <= MAX_RIVALS) g.num_rivals = (uint8_t)v;
         break;
     }
-    default:         g.manual_gear ^= 1; break;
+    default:         g.assist ^= 1; break;
     }
     riscplay_audio_sfx_tone(dir > 0 ? 580 : 520, 50, 9);
 }
@@ -189,7 +283,7 @@ static void update_horizon(int16_t cur_curve_fp) {
 
 /* Z of the finish line of the whole race */
 static int32_t race_goal_z(void) {
-    return mul_small(TRACK_LEN, g.total_laps);
+    return ((TRACK_LEN) * (g.total_laps));
 }
 
 /*
@@ -262,22 +356,9 @@ void game_update_race(uint32_t btn, uint32_t edge) {
     if (g.bubble_timer > 0) g.bubble_timer--;
     if (g.hit_cooldown > 0) g.hit_cooldown--;
 
-    /* Gear shift (manual or automatic) */
-    if (g.manual_gear) {
-        if (BTN_R1(edge) && g.gear < 5) {
-            if (g.speed >= (115 + (int16_t)g.gear * 82) - 25) g.shift_boost = 30;
-            g.gear++;
-            riscplay_audio_sfx_tone((uint16_t)(700 + g.gear * 60), 45, 8);
-        }
-        if (BTN_L1(edge) && g.gear > 1) {
-            g.gear--;
-            riscplay_audio_sfx_tone((uint16_t)(420 + g.gear * 40), 45, 8);
-        }
-    } else {
-        uint8_t target_g = (uint8_t)(1 + (g.speed / 95));
-        if (target_g > 5) target_g = 5;
-        g.gear = target_g;
-    }
+    /* Automatic gearbox */
+    uint8_t target_g = (uint8_t)(1 + (g.speed / 95));
+    g.gear = (target_g > 5) ? 5 : target_g;
 
     /* Nitro boost */
     if ((BTN_TRIANGLE(edge) || BTN_R2(edge)) &&
@@ -289,15 +370,12 @@ void game_update_race(uint32_t btn, uint32_t edge) {
     }
 
     /* Smooth track curvature & slope at player's exact Z */
+    int32_t from_u = (g.player_z % TRACK_LEN) >> 4;
     int16_t cur_curve_fp = 0, cur_hill_fp = 0;
-    track_sample_smooth(g.sel_track, g.player_z >> 4, &cur_curve_fp, &cur_hill_fp);
+    track_sample_smooth(g.sel_track, from_u, &cur_curve_fp, &cur_hill_fp);
 
     /* Max speed calculation */
     int16_t max_spd = spec->max_speed;
-    if (g.manual_gear) {
-        int16_t gear_cap = (int16_t)(115 + (int16_t)g.gear * 82);
-        if (gear_cap < max_spd) max_spd = gear_cap;
-    }
     if (g.nitro_timer > 0) {
         g.nitro_timer--;
         max_spd += 120;
@@ -313,12 +391,12 @@ void game_update_race(uint32_t btn, uint32_t edge) {
     bool brake = (BTN_SQUARE(btn) || BTN_CIRCLE(btn) || BTN_DOWN(btn));
     g.braking = (brake && g.speed > 0) ? 1 : 0;
     int16_t slope_acc = (int16_t)(cur_hill_fp >> 6);
+    int16_t before = g.speed;
 
     if (brake) {
-        g.speed -= 15;
+        g.speed -= BRAKE_STEP;
     } else if (accel) {
         int16_t boost = (g.nitro_timer > 0) ? 7 : 0;
-        if (g.shift_boost > 0) boost++;
         int16_t drag = (int16_t)(g.speed >> 6);
         int16_t gain = (int16_t)(spec->accel + boost + slope_acc - drag);
         if (gain < 1) gain = 1;
@@ -326,17 +404,32 @@ void game_update_race(uint32_t btn, uint32_t edge) {
     } else {
         g.speed += (int16_t)(-4 + slope_acc);
     }
-    if (g.shift_boost > 0) g.shift_boost--;
+
+    /* Brake assist: lifts or brakes so that every corner ahead can be made.
+       It never steers, and its braking does not cost cornering grip. */
+    if (g.assist && !brake && !g.in_pit) {
+        int32_t allow = drive_allow_w(g.sel_car, g.sel_track, from_u,
+                                      ASSIST_TRIM, ASSIST_PLAN_DECEL);
+        if (speed_w(g.speed) > allow) {
+            if (speed_w(before) > allow) {
+                g.speed = (int16_t)(before - (speed_w(before - 24) > allow ?
+                                              BRAKE_STEP : ASSIST_BRAKE_STEP));
+                g.braking = 1;
+            } else if (g.speed > before) {
+                g.speed = before;
+            }
+        }
+    }
 
     /* Offroad drag & curb rumble (beyond +-124 / +-112, unless inside pit lane or pit ramp) */
     bool offroad = (g.player_x < -124 || g.player_x > 124);
     bool on_grass = offroad && !g.in_pit &&
-                    !(g.player_x > 124 && track_is_pit_z((g.player_z % TRACK_LEN) >> 4));
+                    !(g.player_x > 124 && track_is_pit_z(from_u));
     if (on_grass && g.speed > 170) {
         g.speed -= 9;
     } else if (!offroad && !g.in_pit && (g.player_x < -112 || g.player_x > 112) && g.speed > 300) {
         g.speed -= 1;
-        if ((g.tick & 7u) == 0) riscplay_audio_sfx_noise(2, 30, 5);
+        tick_noise(7u, 2, 30, 5);
     }
 
     if (g.speed < 0) g.speed = 0;
@@ -344,40 +437,56 @@ void game_update_race(uint32_t btn, uint32_t edge) {
 
     int16_t prev_x = g.player_x;
 
-    /* Smooth steering (-STEER_MAX .. +STEER_MAX) */
-    int16_t steer_req = 0;
-    if (BTN_LEFT(btn))  steer_req -= STEER_MAX;
-    if (BTN_RIGHT(btn)) steer_req += STEER_MAX;
+    /* Steering builds slower at high speed and centres quickly: taps = small corrections */
+    int16_t want = 0;
+    if (BTN_LEFT(btn))  want -= STEER_MAX;
+    if (BTN_RIGHT(btn)) want += STEER_MAX;
+    bool turning_in = (want > 0 && g.steer >= 0) || (want < 0 && g.steer <= 0);
+    g.steer = approach(g.steer, want, turning_in ? (g.speed > 320 ? 2 : 3) : 4);
 
-    if (steer_req < 0) {
-        g.steer -= 3;
-        if (g.steer < -STEER_MAX) g.steer = -STEER_MAX;
-    } else if (steer_req > 0) {
-        g.steer += 3;
-        if (g.steer > STEER_MAX) g.steer = STEER_MAX;
-    } else {
-        if (g.steer > 2) g.steer -= 2;
-        else if (g.steer < -2) g.steer += 2;
-        else g.steer = 0;
+    /*
+     * One grip limit: the outward push grows with speed squared. Under the limit
+     * the steering wins; over it the front tyres give up and the car runs wide.
+     */
+    int32_t cmag = (cur_curve_fp < 0) ? -cur_curve_fp : cur_curve_fp;
+    int32_t load = ((speed_w(g.speed)) * (cmag));
+    load -= scale_adj(load >> 5, GRIP_LOAD_ADJ[g.sel_car]);
+    int32_t push = load >> 12;
+
+    int32_t grip_push = brake ? BRAKE_GRIP_PUSH : GRIP_PUSH;
+    int32_t auth = brake ? BRAKE_STEER_AUTH : STEER_AUTH;
+    int32_t excess = push - grip_push;
+    g.sliding = (excess > 0 && g.speed > 150) ? 1 : 0;
+    g.squeal = (!g.sliding && push >= GRIP_SQUEAL - (GRIP_PUSH - grip_push) &&
+                g.speed > 150) ? 1 : 0;
+    if (excess > 0) {
+        auth -= excess << 1;
+        if (auth < 8) auth = 8;
     }
+    if (push > GRIP_PUSH_MAX) push = GRIP_PUSH_MAX;
 
-    /* Lateral movement: proportional to speed at low speed, full response above 128 */
     int32_t spd_scale = (g.speed >= 128) ? 128 : g.speed;
-    int32_t turn_rate = (((int32_t)g.steer * (int32_t)(spec->grip + 10) * spd_scale) >> 12);
-    if (on_grass) turn_rate >>= 1;
+    int32_t steer_mag = (g.steer < 0) ? -g.steer : g.steer;
+    int32_t turn = ((((auth) * (steer_mag))) * (spd_scale)) >> 11;
+    if (g.steer < 0) turn = -turn;
+    if (on_grass) turn >>= 1;
 
-    /* Smooth centrifugal force pushes car outward on curves */
-    int32_t centrif = (((int32_t)cur_curve_fp * (int32_t)(g.speed >> 4)) >> 7);
+    int32_t target = turn - ((cur_curve_fp < 0) ? -push : push);
+    g.lat_vel += (int16_t)((target - g.lat_vel) >> 1);
+    int32_t moved = (int32_t)g.lat_vel + g.lat_rem;
+    g.lat_rem = (uint8_t)(moved & 3);
+    g.player_x += (int16_t)(moved >> 2);
+    if (g.player_x < -CAR_MAX_X) { g.player_x = -CAR_MAX_X; g.lat_vel = 0; }
+    if (g.player_x >  CAR_MAX_X) { g.player_x =  CAR_MAX_X; g.lat_vel = 0; }
 
-    int32_t target = turn_rate - centrif;
-    g.lat_vel += (int16_t)(((target << 2) - g.lat_vel) >> 1);
-    g.player_x += (int16_t)(g.lat_vel >> 2);
-    if (g.player_x < -185) { g.player_x = -185; g.lat_vel = 0; }
-    if (g.player_x >  185) { g.player_x =  185; g.lat_vel = 0; }
-
-    int32_t grip_lim = spec->grip >> 1;
-    g.sliding = (g.speed > 300 && (centrif > grip_lim || centrif < -grip_lim)) ? 1 : 0;
-    if (g.sliding && (g.tick & 7u) == 0) riscplay_audio_sfx_noise(1, 40, 6);
+    /* Understeer scrubs speed, so lifting off or sliding always brings grip back */
+    if (g.sliding) {
+        g.speed -= (int16_t)(1 + (excess >> 3));
+        if (g.speed < 0) g.speed = 0;
+        tick_noise(3u, 1, 70, 9);
+    } else if (g.squeal) {
+        tick_noise(7u, 1, 30, 4);
+    }
 
     update_horizon(cur_curve_fp);
 
@@ -399,9 +508,10 @@ void game_update_race(uint32_t btn, uint32_t edge) {
             g.player_x = kept;
             g.lat_vel = 0;
             if (g.speed > 120) g.speed -= 4;
-            if ((g.tick & 7u) == 0) riscplay_audio_sfx_noise(2, 40, 8);
+            tick_noise(7u, 2, 40, 8);
         }
     }
+    if (g.player_x > PIT_LANE_MAX_X && track_is_pit_z(lap_u)) g.player_x = PIT_LANE_MAX_X;
     g.in_pit = (track_is_pit_z(lap_u) && g.player_x > PIT_DIVIDER_X) ? 1 : 0;
     if (g.in_pit) {
         if (g.speed > PIT_LIMIT) {
@@ -415,21 +525,28 @@ void game_update_race(uint32_t btn, uint32_t edge) {
         }
     }
 
-    /* Roadside props (trees & signs at x = +-158, every 64 units) */
-    if (g.hit_cooldown == 0 && (((g.player_z >> 4) & 63) < 10)) {
-        bool hit_left  = (g.player_x <= -140);
-        bool hit_right = (g.player_x >= 140) &&
-                         !(lap_u >= PIT_START_U - 256 && lap_u <= PIT_END_U);
-        if (hit_left || hit_right) {
-            g.speed >>= 1;
+    /* Roadside props stand well beyond the grass edge. A hit costs a quarter of
+       the speed and the car is eased back over the next ticks. */
+    int32_t prop_u = g.player_z >> 4;
+    if (g.hit_cooldown == 0 && (prop_u & (PROP_STEP_U - 1)) < 10 &&
+        (g.player_x <= -PROP_HIT_X || g.player_x >= PROP_HIT_X)) {
+        int32_t slot = prop_u & ~(PROP_STEP_U - 1);
+        int32_t slot_lap = (slot % TRACK_LEN_UNITS);
+        if (track_prop_at(g.sel_track, slot, slot_lap, g.player_x > 0 ? 1 : -1)) {
+            g.speed -= g.speed >> 2;
             if (g.speed < 60) g.speed = 60;
-            g.player_x = hit_right ? 128 : -128;
             g.lat_vel = 0;
-            g.hit_cooldown = 28;
-            trigger_bubble(2, 85);
-            riscplay_audio_sfx_noise(2, 160, 12);
+            g.steer = 0;
+            g.prop_hit = (g.player_x > 0) ? -1 : 1;
+            crash_feedback();
         }
     }
+    if (g.prop_hit) {
+        g.player_x += (g.prop_hit > 0) ? 5 : -5;
+        if (g.hit_cooldown <= HIT_TICKS - 8) g.prop_hit = 0;
+    }
+
+    update_warning(lap_u);
 
     /* Rivals: smooth lane changes, fair rubber-banding, slipstream and collisions */
     bool drafting = false;
@@ -454,7 +571,15 @@ void game_update_race(uint32_t btn, uint32_t edge) {
         if (limited) {
             rv->speed = approach(rv->speed, PIT_LIMIT, 10);
         } else {
-            rv->speed = approach(rv->speed, base_spd, 2);
+            /* Rivals obey the same corner limits; later ones are a bit better */
+            int32_t allow = drive_allow_w(rv->car_id, g.sel_track, rlap_u,
+                                          ASSIST_TRIM - i, ASSIST_PLAN_DECEL + 1);
+            if (speed_w(rv->speed) > allow) {
+                rv->speed -= BRAKE_STEP;
+            } else {
+                int16_t next = approach(rv->speed, base_spd, 2);
+                if (next < rv->speed || speed_w(next) <= allow) rv->speed = next;
+            }
         }
 
         rv->z += (rv->speed >> 2);
@@ -500,10 +625,14 @@ void game_update_race(uint32_t btn, uint32_t edge) {
             if (g.hit_cooldown == 0 && dz > -(CAR_LEN_U << 4) && dz < (CAR_LEN_U << 4) &&
                 dx > -46 && dx < 46) {
                 if (dz >= 0) {
-                    /* We rear-ended the rival: we lose speed, it gets nudged ahead */
-                    g.speed = (int16_t)((g.speed * 3) >> 2);
-                    if (g.speed < 80) g.speed = 80;
-                    rv->z += 160;
+                    /* We rear-ended the rival: drop just under its speed (at most
+                       a quarter of ours) and nudge it clear */
+                    int16_t slow = (int16_t)(rv->speed - 20);
+                    int16_t least = (int16_t)(g.speed - (g.speed >> 2));
+                    if (slow < least) slow = least;
+                    if (slow < 80) slow = 80;
+                    if (slow < g.speed) g.speed = slow;
+                    rv->z += 320;
                 } else {
                     /* Rival hit us from behind: it brakes */
                     rv->speed -= 60;
@@ -513,9 +642,7 @@ void game_update_race(uint32_t btn, uint32_t edge) {
                 g.lat_vel = 0;
                 if (g.player_x < -175) g.player_x = -175;
                 if (g.player_x >  175) g.player_x =  175;
-                g.hit_cooldown = 28;
-                trigger_bubble(2, 85);
-                riscplay_audio_sfx_noise(2, 160, 12);
+                crash_feedback();
             }
         }
     }
@@ -565,8 +692,9 @@ void game_update_race(uint32_t btn, uint32_t edge) {
 void game_update_finish(uint32_t edge) {
     g.braking = 0;
     g.sliding = 0;
+    g.squeal = 0;
     g.draft = 0;
-    g.shift_boost = 0;
+    g.warn_level = 0;
     /* Coast smoothly to a stop after crossing the finish line */
     if (g.speed > 0) {
         g.speed -= 6;

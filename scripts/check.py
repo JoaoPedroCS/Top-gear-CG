@@ -113,9 +113,9 @@ function bench(track){
     }
     if(st===1||st===2){
       let m=BTN.UP;
-      const z=rd32(vm,'player_z')>>4, lapu=z%3600, lap=rd8(vm,'lap'), x=rd16(vm,'player_x');
+      const z=rd32(vm,'player_z')>>4, lapu=z%9600, lap=rd8(vm,'lap'), x=rd16(vm,'player_x');
       maxLap=Math.max(maxLap,lap);
-      const target=(lap===2&&lapu>2980&&lapu<3520)?170:0;
+      const target=(lap===2&&lapu>8980&&lapu<9520)?170:0;
       if(x>target+12)m|=BTN.LEFT; else if(x<target-12)m|=BTN.RIGHT;
       if(rd8(vm,'in_pit'))pitted=true;
       if(st===2){raceFrames++; if(raceFrames%300>=150&&raceFrames%300<156)m|=BTN.TRI;
@@ -126,7 +126,7 @@ function bench(track){
       vm.buttons=0; samples.push([di,dp/CPU_HZ*1000,Math.round(dv),0,0,(vm.lastSend-prevPresent)/CPU_HZ*1000]);
       if(++afterFlag>150)stop=true;
     }
-    if(n>9000)stop=true;
+    if(n>14000)stop=true;
   };
   run(vm,()=>stop);
   const col=(i)=>samples.map(s=>s[i]).sort((a,b)=>a-b);
@@ -196,9 +196,9 @@ def make_scenes() -> list[dict]:
              rivals=((12, -64, 0), (260, 0, 2), (900, 64, 3)), bubble_timer=40),
         race("japao_longe", 2, 1100, x=-90, steer=7, horizon=2400, car=2,
              rivals=((70, 0, 0), (480, 64, 1), (1500, -64, 3)), nitro_timer=50, fuel=120),
-        race("pit_italia", 3, 3150, x=140, car=3, rivals=((-30, -64, 0), (140, 0, 2)),
+        race("pit_italia", 3, 9150, x=140, car=3, rivals=((-30, -64, 0), (140, 0, 2)),
              in_pit=1, fuel=200),
-        race("pit_mureta", 1, 3215, x=60, rivals=((150, 170, 0), (60, 0, 2))),
+        race("pit_mureta", 1, 9215, x=60, rivals=((150, 170, 0), (60, 0, 2))),
         race("pausa", 0, 700, rivals=((90, 56, 1),), state=4, menu_sel=1),
         {"name": "chegada", "g": dict(state=3, frame=0, speed=0, steer=0, sel_track=2,
                                       sel_car=1, player_z=40 << 4, player_x=0,

@@ -3,6 +3,7 @@ static void test_menu_defaults(void) {
     boot();
     CHECK(g.total_laps == 3);
     CHECK(g.num_rivals == 3);
+    CHECK(g.assist == 1);
     CHECK(g.menu_row == MENU_CAR);
 }
 
@@ -21,9 +22,9 @@ static void test_menu_navigation(void) {
     CHECK(g.num_rivals == MAX_RIVALS);
     for (int i = 0; i < 9; i++) step(0, B_LEFT);
     CHECK(g.num_rivals == 1);
-    step(0, B_DOWN); step(0, B_RIGHT); CHECK(g.manual_gear == 1);
+    step(0, B_DOWN); step(0, B_RIGHT); CHECK(g.assist == 0);
     step(0, B_DOWN); CHECK(g.menu_row == MENU_CAR);      /* dá a volta */
-    step(0, B_UP);   CHECK(g.menu_row == MENU_GEAR);
+    step(0, B_UP);   CHECK(g.menu_row == MENU_ASSIST);
     step(0, B_X);    CHECK(g.state == STATE_COUNT);
 }
 
@@ -64,12 +65,12 @@ static void test_lap_count_follows_menu(void) {
 
 static void put_player(int lap_u, int x, int speed) {
     g.player_z = ZU(lap_u); g.player_x = (int16_t)x; g.speed = (int16_t)speed; g.steer = 0;
-    for (int i = 0; i < MAX_RIVALS; i++) g.rivals[i].z = ZU(lap_u + 1500 + i * 100);
+    for (int i = 0; i < MAX_RIVALS; i++) g.rivals[i].z = ZU(lap_u + 3000 + i * 100);
 }
 
 static void test_pit_limiter_and_refuel(void) {
     boot(); start_green();
-    put_player(3200, PIT_LANE_X, 400);
+    put_player(PIT_START_U + 100, PIT_LANE_X, 400);
     g.fuel = 300; g.nitros = 1;
     for (int i = 0; i < 25; i++) { g.player_x = PIT_LANE_X; step(B_X, 0); }
     CHECK(g.in_pit == 1);
@@ -115,7 +116,7 @@ static void test_no_pit_outside_zone(void) {
 
 static void test_fuel_makes_pit_strategic(void) {
     boot(); start_green();
-    put_player(10, 0, 490);
+    put_player(10, 0, 0);
     g.total_laps = 5;
     int32_t start = g.player_z;
     while (g.fuel > 0 && g.player_z - start < TRACK_LEN * 4) { g.player_x = 0; step(B_X, 0); }
@@ -128,9 +129,9 @@ static void test_low_fuel_rival_uses_pit(void) {
     boot(); g.num_rivals = 1; start_green();
     Rival *rv = &g.rivals[0];
     put_player(1000, 0, 0);
-    rv->z = ZU(2700); rv->x = -64; rv->target_x = -64; rv->speed = 390; rv->fuel = 300;
+    rv->z = ZU(PIT_START_U - 400); rv->x = -64; rv->target_x = -64; rv->speed = 390; rv->fuel = 300;
     int entered = 0, refueled = 0, crossed_wall = 0, max_pit_speed = 0;
-    for (int i = 0; i < 400 && (rv->z >> 4) < 3650; i++) {
+    for (int i = 0; i < 600 && (rv->z >> 4) < PIT_END_U + 130; i++) {
         int before = rv->x;
         step(0, 0);
         int u = rv->z >> 4;
@@ -154,7 +155,7 @@ static void test_full_rival_ignores_pit_and_empty_rival_crawls(void) {
     boot(); g.num_rivals = 1; start_green();
     put_player(1000, 0, 0);
     Rival *rv = &g.rivals[0];
-    rv->z = ZU(2700); rv->fuel = 1000; rv->speed = 390;
+    rv->z = ZU(PIT_START_U - 400); rv->fuel = 1000; rv->speed = 390;
     for (int i = 0; i < 60; i++) { step(0, 0); CHECK(rv->pit_state == PIT_NONE); }
     rv->z = ZU(1600); rv->fuel = 0;
     for (int i = 0; i < 200; i++) step(0, 0);
@@ -164,7 +165,7 @@ static void test_full_rival_ignores_pit_and_empty_rival_crawls(void) {
 static void test_rivals_finish_five_laps_with_fuel(void) {
     boot(); g.num_rivals = 5; g.total_laps = 5; start_green();
     int ran_dry = 0;
-    for (int i = 0; i < 6000; i++) {
+    for (int i = 0; i < 16000; i++) {
         g.player_z = ZU(100); g.speed = 0; g.player_x = -170;
         step(0, 0);
         for (int k = 0; k < 5; k++)
@@ -175,7 +176,7 @@ static void test_rivals_finish_five_laps_with_fuel(void) {
 
 static void test_wall_stops_cross_collision(void) {
     boot(); g.num_rivals = 1; start_green();
-    put_player(3250, PIT_ROAD_MAX_X, 200);
+    put_player(PIT_START_U + 150, PIT_ROAD_MAX_X, 200);
     g.rivals[0].z = g.player_z + (6 << 4);
     g.rivals[0].x = PIT_LANE_MIN_X + 4; g.rivals[0].target_x = g.rivals[0].x;
     g.rivals[0].pit_state = PIT_REFUELING; g.rivals[0].speed = 170; g.rivals[0].fuel = 500;
@@ -207,11 +208,11 @@ static void test_best_lap(void) {
 
 static void test_standings_with_estimates(void) {
     boot(); g.total_laps = 1; g.num_rivals = 3; start_green();
-    put_player(3500, 0, 300);
+    put_player(TRACK_LEN_UNITS - 100, 0, 300);
     for (int i = 0; i < 3; i++) { g.rivals[i].fuel = 1000; g.rivals[i].speed = 400; }
     g.rivals[0].z = TRACK_LEN - 40;       /* cruza durante a corrida */
-    g.rivals[1].z = ZU(3000);             /* ainda não chegou: estimar */
-    g.rivals[2].z = ZU(2000);
+    g.rivals[1].z = ZU(TRACK_LEN_UNITS - 600);             /* ainda não chegou: estimar */
+    g.rivals[2].z = ZU(TRACK_LEN_UNITS - 1600);
     for (int i = 0; i < 400 && g.state == STATE_RACE; i++) { g.player_x = 0; step(B_X, 0); }
     CHECK(g.state == STATE_FINISH);
     CHECK(g.finish_pos == 2);
@@ -286,43 +287,43 @@ static void test_pause_options(void) {
     CHECK(g.state == STATE_TITLE);                      /* sem pausa no menu */
 }
 
+/* ===== helpers de pista ===== */
+/* lap_u do inicio do segmento i */
+static int seg_start(int track, int i) {
+    const TrackSegment *s = track_segments((uint8_t)track);
+    int z = 0;
+    for (int k = 0; k < i; k++) z += s[k].len16 << 4;
+    return z;
+}
+/* primeiro segmento com |curva| == sharp (ou -1) */
+static int find_corner(int track, int sharp) {
+    const TrackSegment *s = track_segments((uint8_t)track);
+    for (int i = 0; i < TRACK_NUM_SEGS; i++)
+        if (s[i].curve == sharp || s[i].curve == -sharp) return i;
+    return -1;
+}
+static int find_hill(int track, int sign) {
+    const TrackSegment *s = track_segments((uint8_t)track);
+    for (int i = 0; i < TRACK_NUM_SEGS; i++)
+        if (s[i].hill * sign >= 4) return i;
+    return -1;
+}
+
 /* ===== 3.2 Morros afetam a velocidade ===== */
+static int run_hill(int track, int lap_u, uint32_t btn, int speed) {
+    boot(); g.sel_track = (uint8_t)track; g.assist = 0; start_green();
+    put_player(lap_u, 0, speed);
+    for (int i = 0; i < 25; i++) { g.player_x = 0; step(btn, 0); }
+    return g.speed;
+}
 static void test_hills_affect_speed(void) {
-    /* Brazil z=410 is uphill (hill=-8), z=1370 is downhill (hill=+8); USA z=100 is flat (hill=0) */
-    boot(); g.sel_track = 1; start_green();
-    put_player(410, 0, 450);
-    for (int i = 0; i < 25; i++) { g.player_x = 0; step(B_X, 0); }
-    int16_t uphill_spd = g.speed;
-
-    boot(); g.sel_track = 0; start_green();
-    put_player(100, 0, 450);
-    for (int i = 0; i < 25; i++) { g.player_x = 0; step(B_X, 0); }
-    int16_t flat_spd = g.speed;
-
-    boot(); g.sel_track = 1; start_green();
-    put_player(1370, 0, 450);
-    for (int i = 0; i < 25; i++) { g.player_x = 0; step(B_X, 0); }
-    int16_t downhill_spd = g.speed;
-
-    CHECK(uphill_spd < flat_spd && flat_spd < downhill_spd);
-
-    /* Coasting without throttle: uphill decelerates faster than flat, downhill slower */
-    boot(); g.sel_track = 1; start_green();
-    put_player(410, 0, 300);
-    for (int i = 0; i < 25; i++) { g.player_x = 0; step(0, 0); }
-    int16_t uphill_coast = g.speed;
-
-    boot(); g.sel_track = 0; start_green();
-    put_player(100, 0, 300);
-    for (int i = 0; i < 25; i++) { g.player_x = 0; step(0, 0); }
-    int16_t flat_coast = g.speed;
-
-    boot(); g.sel_track = 1; start_green();
-    put_player(1370, 0, 300);
-    for (int i = 0; i < 25; i++) { g.player_x = 0; step(0, 0); }
-    int16_t downhill_coast = g.speed;
-
-    CHECK(uphill_coast < flat_coast && flat_coast < downhill_coast);
+    int up = seg_start(1, find_hill(1, -1)) + TRACK_BLEND_LEN;
+    int down = seg_start(1, find_hill(1, 1)) + TRACK_BLEND_LEN;
+    /* velocidade baixa para nenhuma curva interferir */
+    CHECK(run_hill(1, up, B_X, 260) < run_hill(0, 100, B_X, 260));
+    CHECK(run_hill(0, 100, B_X, 260) < run_hill(1, down, B_X, 260));
+    CHECK(run_hill(1, up, 0, 260) < run_hill(0, 100, 0, 260));
+    CHECK(run_hill(0, 100, 0, 260) < run_hill(1, down, 0, 260));
 }
 
 /* ===== 3.3 Luz de freio ===== */
@@ -338,7 +339,7 @@ static void test_brake_flag(void) {
     CHECK(g.braking == 0);      /* parado nao acende freio */
 }
 
-/* ===== 2.1 Inercia lateral e derrapagem ===== */
+/* ===== 2.1 Inercia lateral ===== */
 static void test_lateral_inertia(void) {
     boot(); g.sel_track = 0; start_green();
     put_player(100, 0, 400);
@@ -349,12 +350,6 @@ static void test_lateral_inertia(void) {
     CHECK(g.player_x > before_rel);
     for (int i = 0; i < 20; i++) step(B_X, 0);
     CHECK(g.lat_vel >= -2 && g.lat_vel <= 2);
-
-    /* Fast cornering in Brazil curve (z=450, curve=-5) triggers mild slide */
-    boot(); g.sel_track = 1; start_green();
-    put_player(450, 0, 450);
-    step(B_X, 0);
-    CHECK(g.sliding == 1);
 }
 
 /* ===== 2.4 Vacuo (Slipstream) ===== */
@@ -362,8 +357,8 @@ static void test_slipstream(void) {
     int16_t spd_draft = 0, spd_ctrl = 0;
     for (int mode = 0; mode < 2; mode++) {
         boot(); g.sel_track = 0; g.num_rivals = 1; start_green();
-        put_player(1000, 0, 470);
-        g.rivals[0].z = ZU(1150);
+        put_player(8960, 0, 470);      /* reta final longa */
+        g.rivals[0].z = ZU(9110);
         g.rivals[0].x = (mode == 0) ? 0 : 64;
         g.rivals[0].target_x = g.rivals[0].x;
         g.rivals[0].lane_timer = 200;
@@ -400,40 +395,10 @@ static void test_surfaces(void) {
     CHECK(grass_dx < road_dx);
 }
 
-/* ===== 2.5 Colisao com objetos na beira da pista ===== */
-static void test_roadside_collisions(void) {
-    boot(); g.sel_track = 0; start_green();
-    put_player(1022, -160, 300);
-    step(B_X, 0);
-    CHECK(g.speed < 200 && g.player_x >= -130 && g.player_x <= 130 && g.hit_cooldown > 0);
-
-    boot(); g.sel_track = 0; start_green();
-    put_player(1022, 0, 300);
-    step(B_X, 0);
-    CHECK(g.speed >= 300 && g.hit_cooldown == 0);
-
-    boot(); g.sel_track = 0; start_green();
-    put_player(3200, 170, 150);
-    step(B_X, 0);
-    CHECK(g.hit_cooldown == 0);
-}
-
-/* ===== 2.7 Cambio manual com recompensa ===== */
-static void test_manual_shift_boost(void) {
-    boot(); g.manual_gear = 1; start_green();
-    put_player(100, 0, 187);        /* gear 1 cap = 115 + 82 = 197; 187 is in window */
-    step(B_X | B_R1, B_R1);
-    CHECK(g.gear == 2 && g.shift_boost > 0);
-
-    boot(); g.manual_gear = 1; start_green();
-    put_player(100, 0, 100);        /* well below shift window */
-    step(B_X | B_R1, B_R1);
-    CHECK(g.gear == 2 && g.shift_boost == 0);
-}
+#include "test_driving.h"
 
 static void run_all(void) {
-    test_manual_shift_boost();
-    test_roadside_collisions();
+    run_driving_tests();
     test_surfaces();
     test_slipstream();
     test_lateral_inertia();
