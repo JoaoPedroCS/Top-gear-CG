@@ -299,6 +299,14 @@ void riscplay_audio_set_adsr(uint8_t ch, uint8_t a, uint8_t d, uint8_t s, uint8_
 void riscplay_audio_note_on(uint8_t ch, uint16_t hz) { if (ch < 3) g_freq[ch] = hz; }
 void riscplay_audio_note_off(uint8_t ch) { if (ch < 3) g_freq[ch] = 0; }
 void riscplay_audio_noise(uint8_t t) { g_noise_type = t; }
-void riscplay_audio_all_off(void) { riscplay_audio_stop(); riscplay_audio_sfx_stop(); }
+/* Like the SDK: silences the channels but keeps the song, so a pause can resume
+   it (the next note restores the voices). */
+void riscplay_audio_all_off(void) {
+    pthread_mutex_lock(&g_lock);
+    g_freq[0] = g_freq[1] = g_freq[2] = 0;
+    g_noise_type = 0;
+    pthread_mutex_unlock(&g_lock);
+    riscplay_audio_sfx_stop();
+}
 void riscplay_audio_play(const rp_music_step_t *s, uint32_t c, uint8_t l) { (void)s;(void)c;(void)l; }
 void riscplay_audio_update(void) {}

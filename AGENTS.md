@@ -20,7 +20,7 @@ Instruções objetivas para agentes que forem manter ou evoluir este projeto.
 - `src/udiv64.c` — `__udivdi3` compacta (224 B em vez de 1,8 KiB), usada pelo SDK de áudio. Correta para qualquer operando.
 - `scripts/build.py` — gera os atlas, compila `src/*.c` (RV32I), mostra a **RAM total (com BSS)** e gera `dist/topgear.riscplay.json`, `dist/topgear.json.prog` e `dist/topgear.html`.
 - `scripts/check.py` — **gate obrigatório** (ver abaixo): 4 pistas, 3 voltas, **5 rivais**, pit, pausa e tela de resultado.
-- `scripts/test_logic.py` + `tests/` — compila `physics.c`/`track.c` no PC (stubs de áudio e relógio) e testa menu, pit, IA, resultado e pausa. Escreva o teste antes de mudar a física.
+- `scripts/test_logic.py` + `tests/` — compila `physics.c`/`track.c` no PC (stubs de áudio e relógio) e testa menu, pit, IA, resultado e pausa, além do áudio nativo. Escreva o teste antes de mudar a física. `native/audio_native.c` reimplementa a API de áudio: ao usar uma função nova do SDK em `src/`, confira se a versão nativa tem o mesmo comportamento e rode `native/build_native.py`.
 - `riscplay-studio/` — Riscplay Studio completo (cópia **local, no `.gitignore`**; material de terceiros, **não alterar nem commitar**): `server.py`/`asset_manager.py` (compilação e conversão de assets), `dist/core.js` (emulador DRV32 usado pelo `check.py`) e `sdk/` (idêntico aos arquivos do SDK em `src/`). Não precisa estar em `~/Downloads`.
 - `native/` — shim isolado (`console.h`, `platform_x11.c`, `audio_native.c`, `build_native.py`) que gera `dist/topgear-linux`.
 
