@@ -291,6 +291,10 @@ def main() -> int:
     if fw != bytes.fromhex(project["package"][0]["value"]):
         fails.append("dist/ não corresponde às fontes")
 
+    html_path = ROOT / "dist/topgear.html"
+    if project["package"][0]["value"] not in html_path.read_text(encoding="utf-8"):
+        fails.append("dist/topgear.html desatualizado (não contém o firmware atual)")
+
     comp = studio_call({"files": project["files"]}, prefix)
     same = comp.get("ok") and bytes.fromhex(comp["hex"]) == fw
     print(f"Studio   compilação {'idêntica' if same else 'DIFERENTE/ERRO'}")

@@ -269,7 +269,7 @@ def compile_firmware(prefix: str) -> bytes:
 
 
 def build_standalone_html(package: list[dict], out_path: Path) -> bool:
-    studio_dist = Path.home() / "Downloads/riscplay-studio/dist"
+    studio_dist = ROOT / "riscplay-studio/dist"
     required = ("core.js", "audio.js", "worker.js", "renderer.js")
     if not all((studio_dist / f).is_file() for f in required):
         return False
@@ -351,7 +351,7 @@ load();requestAnimationFrame(tick);
         ".pad button{width:48px}.pad button:active{background:#80e0bd;color:#101719}"
         "#status{font:12px monospace;min-height:20px;color:#80e0bd}</style>"
         "<main><h1>Top Gear — Riscplay (DRV32)</h1>"
-        "<p>Player standalone (sem servidor e sem GCC). Setas: dirigir/acelerar/frear · Espaço/Enter/Z: X · S/Shift Dir: Nitro · Q/E: Marchas (manual).</p>"
+        "<p>Player standalone (sem servidor e sem GCC). Setas: dirigir/acelerar/frear · Espaço/Enter/Z: X · S/Shift Dir: Nitro · Q/E: Marchas (manual) · Shift Esq: pausa.</p>"
         '<nav><button id="sound">Ativar som</button><button id="pause">Pausar</button><button id="restart">Reiniciar</button><button id="full">Tela cheia</button></nav>'
         '<canvas id="screen" width="320" height="180" tabindex="0"></canvas>'
         '<div class="pad"><button data-bit="7">←</button><button data-bit="4">↑</button><button data-bit="6">↓</button><button data-bit="5">→</button><button data-bit="14">×</button><button data-bit="12">N2O</button></div>'
