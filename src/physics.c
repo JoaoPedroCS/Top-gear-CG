@@ -16,7 +16,7 @@ const CarSpec CAR_SPECS[NUM_CARS] = {
 
 static const int16_t RIVAL_LANES[3] = { -64, 0, 64 };
 /* Cruise speed per rival (kept in a narrow band so 5 rivals stay catchable) */
-static const int16_t RIVAL_PACE[MAX_RIVALS] = { 375, 401, 427, 388, 414 };
+static const int16_t RIVAL_PACE[MAX_RIVALS] = { 440, 452, 464, 446, 458 };
 
 /* Safe w per sharpness for the red car: |curve * 16| * w = 110592 at the limit */
 static const int16_t CORNER_W[7] = { W_FREE, 6912, 3456, 2304, 1728, 1382, 1152 };
@@ -554,7 +554,9 @@ void game_update_race(uint32_t btn, uint32_t edge) {
     for (int i = 0; i < g.num_rivals; i++) {
         Rival *rv = &g.rivals[i];
 
-        int16_t base_spd = (int16_t)(RIVAL_PACE[i] + ((int16_t)g.sel_track * 8));
+        /* ... and so does their top speed */
+        int16_t base_spd = (int16_t)(RIVAL_PACE[i] + ((int16_t)g.sel_track * 8) +
+                                     spec->max_speed - CAR_SPECS[0].max_speed);
         int32_t dz_ahead = rv->z - g.player_z;
 
         /* Gentle rubber-banding keeps rivals engaging for the whole race */
@@ -573,12 +575,14 @@ void game_update_race(uint32_t btn, uint32_t edge) {
             rv->speed = approach(rv->speed, PIT_LIMIT, 10);
         } else {
             /* Rivals obey the same corner limits; later ones are a bit better */
-            int32_t allow = drive_allow_w(rv->car_id, g.sel_track, rlap_u,
+            /* the corner limit follows the player's car, so the contest is
+               equally close whichever car is chosen */
+            int32_t allow = drive_allow_w(g.sel_car, g.sel_track, rlap_u,
                                           RIVAL_TRIM - i, RIVAL_PLAN_DECEL);
             if (speed_w(rv->speed) > allow) {
                 rv->speed -= BRAKE_STEP;
             } else {
-                int16_t next = approach(rv->speed, base_spd, 2);
+                int16_t next = approach(rv->speed, base_spd, RIVAL_ACCEL);
                 if (next < rv->speed || speed_w(next) <= allow) rv->speed = next;
             }
         }

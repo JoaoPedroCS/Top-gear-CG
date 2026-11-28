@@ -112,8 +112,9 @@ enum { PIT_NONE = 0, PIT_ENTERING, PIT_REFUELING, PIT_EXITING };
 #define ASSIST_TRIM       4     /* assist aims at w * (64 - 4) / 64 = 97 % of safe speed */
 #define ASSIST_PLAN_DECEL 7     /* ... planning braking a little gentler than the maximum */
 #define ASSIST_BRAKE_STEP 6
-#define RIVAL_TRIM        7     /* rivals: later ones lose less speed in corners */
+#define RIVAL_TRIM        5     /* rivals: later ones lose less speed in corners */
 #define RIVAL_PLAN_DECEL  7
+#define RIVAL_ACCEL       4     /* speed per tick out of a corner */
 #define HIT_TICKS         28
 #define WARN_AHEAD_U      768   /* corner sign on the HUD from this far */
 #define LOOKAHEAD_U       512

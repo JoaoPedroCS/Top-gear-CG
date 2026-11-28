@@ -277,7 +277,7 @@ static void test_rivals_brake_for_corners(void) {
                 const TrackSegment *segs = track_segments((uint8_t)t);
                 while (z + (segs[s].len16 << 4) <= u) z += segs[s++].len16 << 4;
                 int c = segs[s].curve < 0 ? -segs[s].curve : segs[s].curve;
-                if (c >= 3 && u - z > TRACK_BLEND_LEN && g.rivals[k].speed > safe_speed(g.rivals[k].car_id, c) + 8)
+                if (c >= 3 && u - z > TRACK_BLEND_LEN && g.rivals[k].speed > safe_speed(g.sel_car, c) + 8)
                     over = 1;
             }
         }
@@ -293,6 +293,64 @@ static void test_assist_holds_with_nitro(void) {
             CHECK(bot_max_x <= 124);
         }
     bot_nitro = 0;
+}
+
+/*
+ * Corrida de verdade (3 voltas, 3 rivais, um pit): o jogador e' o piloto
+ * assistido com nitro, o ritmo de quem joga bem com FREIO AUTO. Devolve em out[] a
+ * diferenca de cada rival para o jogador na tela de resultado, em decimos de %.
+ */
+static void race_gaps(int track, int car, int out[3]) {
+    boot(); g.sel_track = (uint8_t)track; g.sel_car = (uint8_t)car;
+    g.assist = 1; g.num_rivals = 3; g.total_laps = 3; start_green();
+    uint32_t queue[BOT_DELAY] = {0};
+    int want_pit = 0, dry = 0;
+    for (int ticks = 0; ticks < 12000 && g.state == STATE_RACE; ticks++) {
+        int lap_u = (g.player_z % TRACK_LEN) >> 4;
+        /* para no box quando o tanque nao da' mais outra volta */
+        if (lap_u > PIT_START_U - 460 && lap_u < PIT_START_U - 400)
+            want_pit = g.fuel < 700 && g.lap < g.total_laps;
+        if (lap_u >= PIT_END_U - 30) want_pit = 0;
+        int pit = want_pit && lap_u >= PIT_START_U;
+        if (pit) g.player_x = PIT_LANE_X;   /* na via dos boxes (o alvo aqui sao os rivais) */
+        int target = pit ? PIT_LANE_X : 0;
+        int ahead = g.player_x + (g.lat_vel >> 2) * 5 - target;
+        uint32_t steer = ahead > 14 ? B_LEFT : ahead < -14 ? B_RIGHT : 0;
+        uint32_t btn = queue[ticks % BOT_DELAY];
+        queue[ticks % BOT_DELAY] = steer;
+        if (ticks % 3 == 2) fake_cs++;                  /* 30 Hz = 3,33 cs por tick */
+        /* gasta os 3 nitros nas retas, como quem esta' disputando */
+        uint32_t fire = (!pit && g.warn_level == 0 && g.nitro_timer == 0 &&
+                         ticks % 900 > 120) ? (1u << 9) : 0;
+        step(btn | B_X, fire);
+        dry += g.fuel <= 0;
+    }
+    CHECK(dry == 0);                                    /* o piloto reabasteceu */
+    CHECK(g.state == STATE_FINISH);
+    for (int i = 0; i < 3; i++)
+        out[i] = (int)(((int64_t)g.rivals[i].finish_cs - (int64_t)g.race_time_cs) * 1000 /
+                       (int64_t)g.race_time_cs);
+}
+
+static void test_rivals_are_competitive(void) {
+    for (int t = 0; t < NUM_TRACKS; t++) {
+        for (int c = 0; c < NUM_CARS; c++) {
+            int gap[3];
+            race_gaps(t, c, gap);
+            int best = gap[0], worst = gap[0];
+            for (int i = 1; i < 3; i++) {
+                if (gap[i] < best) best = gap[i];
+                if (gap[i] > worst) worst = gap[i];
+            }
+            if (getenv("TG_VERBOSE"))
+                printf("pista %d carro %d: rivais %+.1f%% %+.1f%% %+.1f%% (%.1fs)\n", t, c,
+                       gap[0] / 10.0, gap[1] / 10.0, gap[2] / 10.0, g.race_time_cs / 100.0);
+            /* quem joga bem e' ~4% mais rapido que este piloto (156 s x 162 s),
+               entao o melhor rival precisa ser um pouco mais rapido que ele */
+            CHECK(best >= -45 && best <= 0);
+            CHECK(worst <= 20);
+        }
+    }
 }
 
 static void run_driving_tests(void) {
@@ -311,4 +369,5 @@ static void run_driving_tests(void) {
     test_rivals_brake_for_corners();
     test_drivers_on_every_track_and_car();
     test_assist_holds_with_nitro();
+    test_rivals_are_competitive();
 }

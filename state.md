@@ -8,6 +8,11 @@
 - Sprites estranhos da via dos boxes (`pit_wall`, `pit_lane`) removidos.
 - Jogo todo em português (acentos em `draw_text`, `scripts/gen_labels.py`).
 
+## IA mais competitiva
+- Rivais: ritmo 440–464 (antes 375–427), saída de curva `RIVAL_ACCEL 4` (antes 2), `RIVAL_TRIM 5`. Limite de curva e velocidade seguem o carro do jogador.
+- `test_rivals_are_competitive` (3 voltas, 3 rivais, com box e nitro, 16 combinações): rivais entre −4,1% e +1,4% do piloto assistido.
+- RAM livre agora: **24 B**.
+
 ## Gráficos (feito)
 - Chão, asfalto e névoa por país; árvores típicas; céus em degradê com nuvens/estrelas e camada distante; horizontes de 8 ladrilhos com marcos; sombra sob os carros.
 - Endereços por conta em vez de tabelas (blocos contíguos no manifesto) para caber na RAM.
