@@ -10,11 +10,14 @@ Uso: python3 scripts/gen_scaled.py   (reescreve os PNGs em assets/sprites/)
 from pathlib import Path
 from PIL import Image
 
+from themes import SUFFIXES, TERRAIN, hashed
+
 ROOT = Path(__file__).resolve().parent.parent
 SPR = ROOT / "assets" / "sprites"
 
 CAR_WIDTHS = (41, 28, 15, 11, 7)      # 48 (_s), 34 (_mid) e 20 (_far) já existem
-TREE_WIDTHS = (20, 10, 6)             # 26 (near) e 14 (far) já existem
+# tamanhos exatos (iguais em todos os países: o render calcula os endereços)
+TREE_TIERS = (("w20", 20, 28), ("far", 14, 20), ("w10", 10, 14), ("w6", 6, 8))
 SIGN_WIDTHS = (17, 12, 8)             # 22 (near) + 12 (far) + intermediários
 
 
@@ -47,7 +50,6 @@ def scaled(src: Image.Image, w: int) -> Image.Image:
 ROADLINE_W = 124   # múltiplo de 4: cada linha começa alinhada a uma palavra da SDRAM
 ROADLINE_ROWS = 112
 
-FOG_RGB = (148, 172, 196)
 # (hw_max_inclusive, fog_factor) ordered from farthest (horizon) to nearest fog band:
 #   r=3..5   <=> hw=3..5    -> t=0.72
 #   r=6..9   <=> hw=6..10   -> t=0.56
@@ -71,23 +73,43 @@ def fog_factor(hw: int) -> float:
     return 0.0
 
 
-def blend_fog(c: tuple[int, int, int], t: float) -> tuple[int, int, int]:
+def blend_fog(c: tuple[int, int, int], t: float, fog) -> tuple[int, int, int]:
     if t <= 0.0:
         return c
     return (
-        round(c[0] + (FOG_RGB[0] - c[0]) * t),
-        round(c[1] + (FOG_RGB[1] - c[1]) * t),
-        round(c[2] + (FOG_RGB[2] - c[2]) * t),
+        round(c[0] + (fog[0] - c[0]) * t),
+        round(c[1] + (fog[1] - c[1]) * t),
+        round(c[2] + (fog[2] - c[2]) * t),
     )
 
 
-def roadline(light: bool) -> Image.Image:
+def tuft(base, theme, i: int, row: int):
+    """Grão do chão: pontos esparsos (tufos, pedras, flores) sobre a cor base."""
+    # discretos: o bloco de grama se repete a cada 4 linhas e pontos fortes
+    # desenhariam colunas
+    def soft(c, t):
+        return tuple(round(b + (v - b) * t) for b, v in zip(base, c))
+
+    h = hashed(i // 3, row, 5)
+    if h % 13 == 0:
+        return soft(theme["speck"][0 if (h >> 8) % 2 else 1], 0.45)
+    if hashed(i, row, 6) % 211 == 0:
+        return soft(theme["speck"][2], 0.7)
+    return base
+
+
+def tinted(c, tint):
+    return tuple(max(0, min(255, v + d)) for v, d in zip(c, tint))
+
+
+def roadline(light: bool, theme) -> Image.Image:
     """Tabela de meias-linhas de pista: a linha `hw` contém (da direita p/ esquerda)
     meia faixa central, asfalto com textura/marcas de pneu, borda contínua, zebra 3D
     e grama com sombra e névoa de profundidade (opaca até 124 px do centro).
     O renderer copia só a linha necessária e a desenha 2x (normal + espelhada)."""
-    grass_base   = (36, 152, 48) if light else (24, 124, 36)
-    grass_shadow = (18, 96, 26)  if light else (12, 76, 20)
+    grass_base   = theme["light"] if light else theme["dark"]
+    grass_shadow = theme["shadow"]
+    tint = theme["road_tint"]
     road_base    = (112, 112, 124) if light else (92, 92, 104)
     road_hi      = (120, 120, 132) if light else (100, 100, 112)
     road_lo      = (102, 102, 114) if light else (82, 82, 94)
@@ -97,6 +119,8 @@ def roadline(light: bool) -> Image.Image:
     curb_sh      = (176, 176, 188) if light else (156, 20, 24)
     paint_center = (248, 248, 224)   # mesma cor de stripe_white.png
     paint_edge   = (236, 236, 224) if light else (208, 208, 204)
+    road_base, road_hi, road_lo, road_tire = (
+        tinted(c, tint) for c in (road_base, road_hi, road_lo, road_tire))
 
     im = Image.new("RGBA", (ROADLINE_W, ROADLINE_ROWS), (0, 0, 0, 0))
     px = im.load()
@@ -137,21 +161,31 @@ def roadline(light: bool) -> Image.Image:
             elif i < hw + cw + grass_sh_w:
                 c = grass_shadow
             else:
-                c = grass_base
-            px[x, hw] = blend_fog(c, t) + (255,)
+                c = tuft(grass_base, theme, i, hw) if hw >= 38 else grass_base
+            px[x, hw] = blend_fog(c, t, theme["fog"]) + (255,)
     assert len({p[:3] for p in im.getdata()}) <= 255
     return im
 
 
-def grass_fog() -> Image.Image:
+def grass(light: bool, theme) -> Image.Image:
+    """Chão do primeiro plano, fora das linhas de pista (127x4)."""
+    base = theme["light"] if light else theme["dark"]
+    im = Image.new("RGBA", (127, 4))
+    for y in range(4):
+        for x in range(127):
+            im.putpixel((x, y), tuft(base, theme, x, y + (0 if light else 9)) + (255,))
+    return im
+
+
+def grass_fog(theme) -> Image.Image:
     """Faixas de grama externa com névoa para r=3..33 (5 faixas x 2 fases x 4 linhas)."""
     band_factors = (0.11, 0.24, 0.40, 0.56, 0.72)
     im = Image.new("RGBA", (ROADLINE_W, 40), (0, 0, 0, 0))
     px = im.load()
     for b, t in enumerate(band_factors):
         for phase in (0, 1):
-            grass_base = (36, 152, 48) if phase == 0 else (24, 124, 36)
-            col = blend_fog(grass_base, t) + (255,)
+            grass_base = theme["light"] if phase == 0 else theme["dark"]
+            col = blend_fog(grass_base, t, theme["fog"]) + (255,)
             slot = b * 2 + phase
             for row in range(slot * 4, slot * 4 + 4):
                 for x in range(ROADLINE_W):
@@ -249,23 +283,29 @@ def main() -> None:
     made = []
     checker().save(SPR / "checker_line.png")
     made.append("checker_line.png")
-    grass_fog().save(SPR / "grass_fog.png")
-    made.append("grass_fog.png")
-    for light in (True, False):
-        name = "roadline_light.png" if light else "roadline_dark.png"
-        roadline(light).save(SPR / name)
-        made.append(name)
+    for suffix, theme in zip(SUFFIXES, TERRAIN):
+        for name, im in (("grass_fog", grass_fog(theme)),
+                         ("roadline_light", roadline(True, theme)),
+                         ("roadline_dark", roadline(False, theme)),
+                         ("grass_light", grass(True, theme)),
+                         ("grass_dark", grass(False, theme))):
+            im.save(SPR / f"{name}{suffix}.png")
+            made.append(f"{name}{suffix}.png")
     for car in ("red", "white", "purple", "blue"):
         src = Image.open(SPR / f"car_{car}_s.png")
         for w in CAR_WIDTHS:
             name = f"car_{car}_w{w}.png"
             scaled(src, w).save(SPR / name)
             made.append(name)
-    tree = Image.open(SPR / "tree_near.png")
-    for w in TREE_WIDTHS:
-        name = f"tree_w{w}.png"
-        scaled(tree, w).save(SPR / name)
-        made.append(name)
+    for suffix in SUFFIXES:
+        tree = Image.open(SPR / f"tree_near{suffix}.png")
+        for tier, w, h in TREE_TIERS:
+            name = f"tree_{tier}{suffix}.png"
+            small = scaled(tree, w)
+            canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+            canvas.paste(small, (0, h - small.height))
+            canvas.save(SPR / name)
+            made.append(name)
     sign = make_curve_sign()
     sign.save(SPR / "sign_near.png")
     made.append("sign_near.png")

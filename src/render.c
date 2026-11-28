@@ -119,7 +119,7 @@ static const Sprite CAR_TIER[NUM_CARS][NUM_CAR_TIERS] = {
 };
 
 #define NUM_TREE_TIERS 5
-static const Sprite TREE_TIER[NUM_TREE_TIERS] = {
+static Sprite TREE_TIER[NUM_TREE_TIERS] = {     /* moved to the track's country */
     SPR(TREE_NEAR), SPR(TREE_W20), SPR(TREE_FAR), SPR(TREE_W10), SPR(TREE_W6)
 };
 
@@ -146,25 +146,38 @@ static const uint8_t CAR_POSE_W[NUM_CARS][5] = {
     POSE_W(RED), POSE_W(WHITE), POSE_W(PURPLE), POSE_W(BLUE)
 };
 
-static const Sprite HZ_SPR[NUM_TRACKS][4] = {
-    { SPR(HZ_USA_0), SPR(HZ_USA_1), SPR(HZ_USA_2), SPR(HZ_USA_3) },
-    { SPR(HZ_BRA_0), SPR(HZ_BRA_1), SPR(HZ_BRA_2), SPR(HZ_BRA_3) },
-    { SPR(HZ_JPN_0), SPR(HZ_JPN_1), SPR(HZ_JPN_2), SPR(HZ_JPN_3) },
-    { SPR(HZ_ITA_0), SPR(HZ_ITA_1), SPR(HZ_ITA_2), SPR(HZ_ITA_3) }
-};
+/*
+ * Per-country art is stored as identical blocks, in track order, one after the
+ * other in assets/manifest.json: an address is the first block + n * stride, so
+ * no tables are needed. Adding the stride to Sprite.ap moves pixels and palette
+ * together. The asserts catch a manifest that no longer follows this layout.
+ */
+#define HZ_STRIDE    (HZ_USA_1_ADDR - HZ_USA_0_ADDR)
+#define THEME_STRIDE (ROADLINE_LIGHT_BRA_ADDR - ROADLINE_LIGHT_ADDR)
+#define TREE_STRIDE  (TREE_NEAR_BRA_ADDR - TREE_NEAR_ADDR)
+_Static_assert(HZ_ITA_7_ADDR == HZ_USA_0_ADDR + 31 * HZ_STRIDE, "horizon layout");
+_Static_assert(ROADLINE_LIGHT_ITA_ADDR == ROADLINE_LIGHT_ADDR + 3 * THEME_STRIDE &&
+               GRASS_FOG_ITA_ADDR == GRASS_FOG_ADDR + 3 * THEME_STRIDE &&
+               GRASS_DARK_JPN_ADDR == GRASS_DARK_ADDR + 2 * THEME_STRIDE &&
+               ROADLINE_DARK_BRA_ADDR == ROADLINE_DARK_ADDR + THEME_STRIDE, "theme layout");
+_Static_assert(TREE_NEAR_ITA_ADDR == TREE_NEAR_ADDR + 3 * TREE_STRIDE &&
+               TREE_W6_ITA_ADDR == TREE_W6_ADDR + 3 * TREE_STRIDE, "tree layout");
 
-static const Sprite FLAG_SPR[NUM_TRACKS] = {
-    SPR(FLAG_USA), SPR(FLAG_BRA), SPR(FLAG_JPN), SPR(FLAG_ITA)
-};
+static const Sprite HZ_FIRST = SPR(HZ_USA_0);
 
-static const Sprite DIG_SPR[10] = {
-    SPR(DIG_0), SPR(DIG_1), SPR(DIG_2), SPR(DIG_3), SPR(DIG_4),
-    SPR(DIG_5), SPR(DIG_6), SPR(DIG_7), SPR(DIG_8), SPR(DIG_9)
-};
-
-static const Sprite BUBBLE_SPR[4] = {
-    SPR(BUBBLE_GO), SPR(BUBBLE_WAY), SPR(BUBBLE_HECK), SPR(BUBBLE_FASTER)
-};
+/*
+ * Members of one atlas are equally spaced and SHARE the atlas palette: moving
+ * `step` words must also grow the pixel-to-palette distance (bits 20..31).
+ */
+#define ATLAS_STEP(a1, a0) ((uint32_t)((a1) - (a0)) * 0x100001u)
+static const Sprite DIG_FIRST    = SPR(DIG_0);
+static const Sprite FLAG_FIRST   = SPR(FLAG_USA);
+static const Sprite BUBBLE_FIRST = SPR(BUBBLE_GO);
+_Static_assert(DIG_9_ADDR == DIG_0_ADDR + 9 * (DIG_1_ADDR - DIG_0_ADDR) &&
+               FLAG_ITA_ADDR == FLAG_USA_ADDR + 3 * (FLAG_BRA_ADDR - FLAG_USA_ADDR) &&
+               BUBBLE_FASTER_ADDR == BUBBLE_GO_ADDR + 3 * (BUBBLE_WAY_ADDR - BUBBLE_GO_ADDR) &&
+               FLAG_BRA_HEIGHT == FLAG_USA_HEIGHT && BUBBLE_WAY_HEIGHT == BUBBLE_GO_HEIGHT,
+               "atlas layout");
 
 /* PPU state caches to avoid redundant palette & SDRAM transfers */
 static uint32_t g_last_pal = 0xFFFFFFFFu;
@@ -208,6 +221,14 @@ static void draw_sprite(uint32_t fb, const Sprite *s, int32_t x, int32_t y) {
     ppu_set_pal(SP_PAL(s));
     ppu_load_buf(SP_ADDR(s), s->n);
     render_sprite(NO_COLLISION, fb, s->w, s->h, x, y, 0, 0);
+}
+
+static __attribute__((noinline))
+void draw_member(uint32_t fb, const Sprite *first, uint32_t offset,
+                 int32_t x, int32_t y) {
+    Sprite s = *first;
+    s.ap += offset;
+    draw_sprite(fb, &s, x, y);
 }
 
 static void draw_sprite_clipped(uint32_t fb, const Sprite *s, int32_t x, int32_t y,
@@ -269,6 +290,10 @@ static void draw_panel(uint32_t fb, int32_t x, int32_t y, int32_t w, int32_t h) 
     }
 }
 
+static void draw_digit(uint32_t fb, uint32_t d, int32_t x, int32_t y) {
+    draw_member(fb, &DIG_FIRST, d * ATLAS_STEP(DIG_1_ADDR, DIG_0_ADDR), x, y);
+}
+
 static void draw_number(uint32_t fb, int32_t val, int32_t x, int32_t y, int digits) {
     if (val < 0) val = 0;
     int32_t buf[5];
@@ -277,7 +302,7 @@ static void draw_number(uint32_t fb, int32_t val, int32_t x, int32_t y, int digi
         val /= 10;
     }
     for (int i = 0; i < digits; i++) {
-        draw_sprite(fb, &DIG_SPR[buf[i]], x + i * 7, y);
+        draw_digit(fb, (uint32_t)buf[i], x + i * 7, y);
     }
 }
 
@@ -290,7 +315,7 @@ static void draw_text(uint32_t fb, const char *txt, int32_t x, int32_t y) {
         char c = *txt;
         int32_t idx;
         if (c >= 'A' && c <= 'Z')      idx = c - 'A';
-        else if (c >= '0' && c <= '9') { draw_sprite(fb, &DIG_SPR[c - '0'], x, y); continue; }
+        else if (c >= '0' && c <= '9') { draw_digit(fb, (uint32_t)(c - '0'), x, y); continue; }
         else if (c == '.')             idx = 26;
         else if (c == '!')             idx = 27;
         else {
@@ -370,7 +395,8 @@ static void render_title(uint32_t fb) {
         draw_text(fb, MENU_NAMES[i], 144, y);
     }
     draw_text(fb, CAR_NAMES[g.sel_car], 200, 103);
-    draw_sprite(fb, &FLAG_SPR[g.sel_track], 200, 115);
+    draw_member(fb, &FLAG_FIRST,
+                g.sel_track * ATLAS_STEP(FLAG_BRA_ADDR, FLAG_USA_ADDR), 200, 115);
     draw_text(fb, TRACK_NAMES[g.sel_track], 224, 115);
     draw_number(fb, g.total_laps, 200, 127, 1);
     draw_number(fb, g.num_rivals, 200, 139, 1);
@@ -385,14 +411,26 @@ static void render_title(uint32_t fb) {
 }
 
 /* ===== Horizon skyline ===== */
+/* Palette/pixel offset of the current country's terrain; also moves the trees */
+static uint32_t g_theme;
+
+static void select_country(uint32_t track) {
+    static uint32_t tree_off;
+    g_theme = track * THEME_STRIDE;
+    uint32_t want = track * TREE_STRIDE;
+    for (int i = 0; i < NUM_TREE_TIERS; i++) TREE_TIER[i].ap += want - tree_off;
+    tree_off = want;
+}
+
 static void render_horizon(uint32_t fb, int32_t hy) {
     int32_t hoff = g.horizon_fp >> 4;
     int32_t start_x = -(hoff % 126);
-    int32_t tile = (hoff / 126) & 3;
+    int32_t tile = (hoff / 126) & 7;
     for (int i = 0; i < 4; i++) {
         int32_t tx = start_x + i * 126;
         if (tx >= 320) break;
-        draw_sprite(fb, &HZ_SPR[g.sel_track][(tile + i) & 3], tx, hy - 32);
+        uint32_t n = (uint32_t)((g.sel_track << 3) + ((tile + i) & 7));
+        draw_member(fb, &HZ_FIRST, n * HZ_STRIDE, tx, hy - 32);
     }
 }
 
@@ -715,6 +753,7 @@ static inline const Sprite *sign_for_row(int32_t r) {
 static void render_race(uint32_t fb) {
     if (!g_tables_ready) build_tables();
     set_backgound(fb, track_sky_color(g.sel_track));
+    select_country(g.sel_track);
 
     /* Camera sits behind the car so that g.player_z always lands on CAR_ROW_Y */
     int32_t rbot  = 179 - BASE_HORIZON;
@@ -844,12 +883,12 @@ static void render_race(uint32_t fb) {
     int32_t fill_top = (clip_y < y_sky) ? clip_y : y_sky;
     int32_t fill_bot = (fog5_bot > clip_y) ? fog5_bot : clip_y;
     if (fill_bot > fill_top) {
-        ppu_set_pal(GRASS_FOG_PALETTE_ADDR);
+        ppu_set_pal((GRASS_FOG_PALETTE_ADDR + g_theme));
         int32_t fy = fill_top;
         int32_t rem = fill_bot - fill_top;
         while (rem > 0) {
             int32_t ch = (rem > 4) ? 4 : rem;
-            ppu_load_buf(GRASS_FOG_ADDR + 9u * 124u, (uint32_t)mul_small(124, (uint32_t)ch));
+            ppu_load_buf((GRASS_FOG_ADDR + g_theme) + 9u * 124u, (uint32_t)mul_small(124, (uint32_t)ch));
             uint32_t frow = fb_row_addr(fb, fy);
             ppu_span(frow, 124, (uint32_t)ch, 0,   fy, 0);
             ppu_span(frow, 124, (uint32_t)ch, 124, fy, 0);
@@ -867,8 +906,8 @@ static void render_race(uint32_t fb) {
      */
     /* Foreground clear grass (r >= 34) */
     for (uint32_t phase = 0; phase < 2; phase++) {
-        uint32_t gr_a = phase ? GRASS_DARK_ADDR : GRASS_LIGHT_ADDR;
-        uint32_t gr_p = phase ? GRASS_DARK_PALETTE_ADDR : GRASS_LIGHT_PALETTE_ADDR;
+        uint32_t gr_a = phase ? (GRASS_DARK_ADDR + g_theme) : (GRASS_LIGHT_ADDR + g_theme);
+        uint32_t gr_p = phase ? (GRASS_DARK_PALETTE_ADDR + g_theme) : (GRASS_LIGHT_PALETTE_ADDR + g_theme);
         draw_grass_band(fb, rbot, 34, phase, gr_a, gr_p, 127);
     }
     /* Distant fogged grass (r = 6..33), 4 bands matching roadline_*.png */
@@ -878,9 +917,9 @@ static void render_race(uint32_t fb) {
         if (FOG_HI[b] < r_min_vis) break;
         for (uint32_t phase = 0; phase < 2; phase++) {
             uint32_t slot = (uint32_t)((b << 1) | (int)phase);
-            uint32_t gr_a = GRASS_FOG_ADDR + (uint32_t)((slot << 7) - (slot << 2));
+            uint32_t gr_a = (GRASS_FOG_ADDR + g_theme) + (uint32_t)((slot << 7) - (slot << 2));
             draw_grass_band(fb, FOG_HI[b], FOG_LO[b], phase,
-                            gr_a, GRASS_FOG_PALETTE_ADDR, 124);
+                            gr_a, (GRASS_FOG_PALETTE_ADDR + g_theme), 124);
         }
     }
 
@@ -894,8 +933,8 @@ static void render_race(uint32_t fb) {
     const int32_t wide_from = 98;     /* rbot=103 is constant: rows >= 98 exceed roadline width */
 
     for (uint32_t phase = 0; phase < 2; phase++) {
-        uint32_t ln_a = phase ? ROADLINE_DARK_ADDR : ROADLINE_LIGHT_ADDR;
-        ppu_set_pal(phase ? ROADLINE_DARK_PALETTE_ADDR : ROADLINE_LIGHT_PALETTE_ADDR);
+        uint32_t ln_a = phase ? (ROADLINE_DARK_ADDR + g_theme) : (ROADLINE_LIGHT_ADDR + g_theme);
+        ppu_set_pal(phase ? (ROADLINE_DARK_PALETTE_ADDR + g_theme) : (ROADLINE_LIGHT_PALETTE_ADDR + g_theme));
         for (int32_t r = wide_from - 1; r >= r_min_vis; r--) {
             int32_t h = ROW_H[r];
             if (!h || (ROW_FL[r] & FL_STRIPE) != phase) continue;
@@ -1150,8 +1189,10 @@ static void render_race(uint32_t fb) {
 
     /* Driver speech bubble */
     if (g.bubble_timer > 0) {
-        draw_sprite(fb, &BUBBLE_SPR[g.bubble_id & 3u],
-                    px + (ps_w >> 1) - (BUBBLE_GO_WIDTH >> 1), py - (int32_t)BUBBLE_GO_HEIGHT + 2);
+        draw_member(fb, &BUBBLE_FIRST,
+                    (g.bubble_id & 3u) * ATLAS_STEP(BUBBLE_WAY_ADDR, BUBBLE_GO_ADDR),
+                    px + (ps_w >> 1) - (BUBBLE_GO_WIDTH >> 1),
+                    py - (int32_t)BUBBLE_GO_HEIGHT + 2);
     }
 
     render_hud_side(fb);

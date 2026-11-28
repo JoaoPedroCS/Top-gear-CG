@@ -8,6 +8,12 @@
 - Sprites estranhos da via dos boxes (`pit_wall`, `pit_lane`) removidos.
 - Jogo todo em português (acentos em `draw_text`, `scripts/gen_labels.py`).
 
+## Gráficos (feito)
+- Chão, asfalto e névoa por país; árvores típicas; céus em degradê com nuvens/estrelas e camada distante; horizontes de 8 ladrilhos com marcos; sombra sob os carros.
+- Endereços por conta em vez de tabelas (blocos contíguos no manifesto) para caber na RAM.
+- Orçamento: **44 B** de RAM livres, **113 / 128** assets, pior quadro **32,3 de 33,3 ms** no emulador.
+- **Falta:** ver na FPGA real e no executável Linux; qualquer código novo precisa primeiro liberar RAM.
+
 ## Direção e física
 Spec: `docs/superpowers/specs/2026-11-28-driving-physics-design.md`.
 - Limite único de aderência com subesterço; assistência de freio no lugar do câmbio manual (padrão ON); aviso de curva no HUD e placas antes das curvas; árvores esparsas e afastadas, batidas leves; voltas de 9600 unidades (~50–60 s); rivais freiam para as curvas.

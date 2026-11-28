@@ -64,13 +64,49 @@
    ]
   },
   {
-   "name": "scenery",
+   "name": "trees",
    "align": "center",
    "members": [
     "tree_w20.png",
     "tree_far.png",
     "tree_w10.png",
-    "tree_w6.png",
+    "tree_w6.png"
+   ]
+  },
+  {
+   "name": "trees_bra",
+   "align": "center",
+   "members": [
+    "tree_w20_bra.png",
+    "tree_far_bra.png",
+    "tree_w10_bra.png",
+    "tree_w6_bra.png"
+   ]
+  },
+  {
+   "name": "trees_jpn",
+   "align": "center",
+   "members": [
+    "tree_w20_jpn.png",
+    "tree_far_jpn.png",
+    "tree_w10_jpn.png",
+    "tree_w6_jpn.png"
+   ]
+  },
+  {
+   "name": "trees_ita",
+   "align": "center",
+   "members": [
+    "tree_w20_ita.png",
+    "tree_far_ita.png",
+    "tree_w10_ita.png",
+    "tree_w6_ita.png"
+   ]
+  },
+  {
+   "name": "signs",
+   "align": "center",
+   "members": [
     "sign_w17.png",
     "sign_far.png",
     "sign_w8.png"

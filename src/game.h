@@ -118,7 +118,7 @@ enum { PIT_NONE = 0, PIT_ENTERING, PIT_REFUELING, PIT_EXITING };
 #define WARN_AHEAD_U      768   /* corner sign on the HUD from this far */
 #define LOOKAHEAD_U       512
 #define W_FREE            30000 /* "no limit" */
-#define HORIZON_WRAP_PX   504
+#define HORIZON_WRAP_PX   1008  /* 8 skyline tiles of 126 px */
 #define HORIZON_WRAP_FP   (HORIZON_WRAP_PX << 4)
 
 /*
