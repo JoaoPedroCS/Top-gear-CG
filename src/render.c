@@ -555,6 +555,58 @@ static void draw_rival(uint32_t fb, const Rival *rv, int32_t cam_z, int32_t hy, 
     draw_sprite(fb, rs, x - ((int32_t)rs->w >> 1), y - (int32_t)rs->h + 1);
 }
 
+static void draw_grass_band(uint32_t fb, int32_t hy, int32_t r_hi, int32_t r_lo,
+                            uint32_t phase, uint32_t gr_a, uint32_t gr_p, int32_t span_w) {
+    if (r_hi < r_lo) return;
+    int nb = 0;
+    int32_t r = r_hi;
+    while (r >= r_lo) {
+        if ((ROW_FL[r] & FL_STRIPE) != phase) { r--; continue; }
+        int32_t bot = r;
+        int32_t lmax = ROW_CX[r], rmin = ROW_CX[r];
+        r--;
+        while (r >= r_lo && (ROW_FL[r] & FL_STRIPE) == phase &&
+               (bot - r) < GRASS_BLOCK_MAX) {
+            int32_t cx = ROW_CX[r];
+            if (cx > lmax) lmax = cx;
+            if (cx < rmin) rmin = cx;
+            r--;
+        }
+        G_Y[nb] = (uint8_t)(hy + r + 1);
+        G_H[nb] = (uint8_t)(bot - r);
+        G_L[nb] = (int16_t)(lmax - (int32_t)ROADLINE_LIGHT_WIDTH);
+        G_R[nb] = (int16_t)(rmin + (int32_t)ROADLINE_LIGHT_WIDTH);
+        nb++;
+    }
+    if (!nb) return;
+    ppu_set_pal(gr_p);
+    int32_t rstart = 320 - span_w;
+    int32_t rstop  = 1 - span_w;
+    for (int32_t bh = 1; bh <= GRASS_BLOCK_MAX; bh <<= 1) {
+        int loaded = 0;
+        for (int k = 0; k < nb; k++) {
+            int32_t h = G_H[k];
+            if (!(h & bh)) continue;
+            int32_t y = G_Y[k] + (h & (bh - 1));
+            if (!loaded) { ppu_load_buf(gr_a, (uint32_t)mul_small(span_w, (uint32_t)bh)); loaded = 1; }
+            uint32_t row = fb_row_addr(fb, y);
+            int32_t lx = G_L[k], rx = G_R[k];
+            if (lx >= rx) { lx = 320; rx = 320; }
+            for (int32_t x = 0; x < lx && x < 320; x += span_w)
+                ppu_span(row, (uint32_t)span_w, (uint32_t)bh, x, y, 0);
+            if (rx < 320) {
+                int32_t x = rstart;
+                for (;;) {
+                    ppu_span(row, (uint32_t)span_w, (uint32_t)bh, x, y, 0);
+                    if (x <= rx) break;
+                    x -= span_w;
+                    if (x < rstop) break;
+                }
+            }
+        }
+    }
+}
+
 static void render_race(uint32_t fb) {
     if (!g_tables_ready) build_tables();
     set_backgound(fb, track_sky_color(g.sel_track));
@@ -571,8 +623,13 @@ static void render_race(uint32_t fb) {
     int32_t player_z_u = g.player_z >> 4;
     int32_t cam_z = player_z_u - (int32_t)ROW_Z[car_r];
 
-    /* Thin band right under the horizon: too far away to show road detail */
-    draw_solid(fb, GRASS_DARK_ADDR, GRASS_DARK_PALETTE_ADDR, 0, hy, 320, ROW_MIN);
+    /* Thin band right under the horizon: matches the farthest fog band */
+    ppu_set_pal(GRASS_FOG_PALETTE_ADDR);
+    ppu_load_buf(GRASS_FOG_ADDR + 9u * 124u, 124u * ROW_MIN);
+    uint32_t hrow = fb_row_addr(fb, hy);
+    ppu_span(hrow, 124, ROW_MIN, 0,   hy, 0);
+    ppu_span(hrow, 124, ROW_MIN, 124, hy, 0);
+    ppu_span(hrow, 124, ROW_MIN, 196, hy, 0);
 
     /*
      * Bottom-to-top curve integration, one screen line per road line.
@@ -633,58 +690,21 @@ static void render_race(uint32_t fb) {
      * beyond cx +- 124 need extra grass. Consecutive lines with the same shade
      * are merged into one block per side (drawn first, road lines go on top).
      */
+    /* Foreground clear grass (r >= 34) */
     for (uint32_t phase = 0; phase < 2; phase++) {
         uint32_t gr_a = phase ? GRASS_DARK_ADDR : GRASS_LIGHT_ADDR;
         uint32_t gr_p = phase ? GRASS_DARK_PALETTE_ADDR : GRASS_LIGHT_PALETTE_ADDR;
-        int nb = 0;
-        int32_t r = rbot;
-        while (r >= ROW_MIN) {
-            if ((ROW_FL[r] & FL_STRIPE) != phase) { r--; continue; }
-            int32_t bot = r;
-            int32_t lmax = ROW_CX[r], rmin = ROW_CX[r];
-            r--;
-            while (r >= ROW_MIN && (ROW_FL[r] & FL_STRIPE) == phase &&
-                   (bot - r) < GRASS_BLOCK_MAX) {
-                int32_t cx = ROW_CX[r];
-                if (cx > lmax) lmax = cx;
-                if (cx < rmin) rmin = cx;
-                r--;
-            }
-            G_Y[nb] = (uint8_t)(hy + r + 1);
-            G_H[nb] = (uint8_t)(bot - r);
-            G_L[nb] = (int16_t)(lmax - (int32_t)ROADLINE_LIGHT_WIDTH);
-            G_R[nb] = (int16_t)(rmin + (int32_t)ROADLINE_LIGHT_WIDTH);
-            nb++;
-        }
-
-        /*
-         * Fixed 127-px-wide chunks (overlap into the road area is painted over by
-         * the road lines). Block heights are split in powers of two so the PPU
-         * buffer is copied at most 3 times per shade instead of once per block.
-         */
-        ppu_set_pal(gr_p);
-        for (int32_t bh = 1; bh <= GRASS_BLOCK_MAX; bh <<= 1) {
-            int loaded = 0;
-            for (int k = 0; k < nb; k++) {
-                int32_t h = G_H[k];
-                if (!(h & bh)) continue;
-                int32_t y = G_Y[k] + (h & (bh - 1));          /* sub-block offset */
-                if (!loaded) { ppu_load_buf(gr_a, (uint32_t)(127 * bh)); loaded = 1; }
-                uint32_t row = fb_row_addr(fb, y);
-                int32_t lx = G_L[k], rx = G_R[k];
-                if (lx >= rx) { lx = 320; rx = 320; }
-                for (int32_t x = 0; x < lx && x < 320; x += 127)
-                    ppu_span(row, 127, (uint32_t)bh, x, y, 0);
-                if (rx < 320) {
-                    int32_t x = 193;
-                    for (;;) {
-                        ppu_span(row, 127, (uint32_t)bh, x, y, 0);
-                        if (x <= rx) break;
-                        x -= 127;
-                        if (x < -126) break;
-                    }
-                }
-            }
+        draw_grass_band(fb, hy, rbot, 34, phase, gr_a, gr_p, 127);
+    }
+    /* Distant fogged grass (r = 3..33), 5 bands matching roadline_*.png */
+    static const uint8_t FOG_LO[5] = { 24, 16, 10, 6, ROW_MIN };
+    static const uint8_t FOG_HI[5] = { 33, 23, 15, 9, 5 };
+    for (int b = 0; b < 5; b++) {
+        for (uint32_t phase = 0; phase < 2; phase++) {
+            uint32_t slot = (uint32_t)((b << 1) | (int)phase);
+            uint32_t gr_a = GRASS_FOG_ADDR + (uint32_t)((slot << 7) - (slot << 2));
+            draw_grass_band(fb, hy, FOG_HI[b], FOG_LO[b], phase,
+                            gr_a, GRASS_FOG_PALETTE_ADDR, 124);
         }
     }
 
@@ -756,10 +776,17 @@ static void render_race(uint32_t fb) {
         }
     }
     for (int32_t r = rbot; r >= wide_from; r--) {
-        if (ROW_FL[r] & FL_STRIPE) continue;
-        int32_t sw = (ROW_HALF_W(r) >> 4) + 1;
+        int32_t cx = ROW_CX[r], hw = ROW_HALF_W(r);
+        int32_t ew = hw >> 5;
+        if (ew < 1) ew = 1;
         draw_solid(fb, STRIPE_WHITE_ADDR, STRIPE_WHITE_PALETTE_ADDR,
-                   ROW_CX[r] - (sw >> 1), hy + r, sw, 1);
+                   cx - hw + ew, hy + r, ew, 1);
+        draw_solid(fb, STRIPE_WHITE_ADDR, STRIPE_WHITE_PALETTE_ADDR,
+                   cx + hw - (ew << 1), hy + r, ew, 1);
+        if (ROW_FL[r] & FL_STRIPE) continue;
+        int32_t sw = (hw >> 4) + 1;
+        draw_solid(fb, STRIPE_WHITE_ADDR, STRIPE_WHITE_PALETTE_ADDR,
+                   cx - (sw >> 1), hy + r, sw, 1);
     }
 
     /* Start/finish checkered line, exactly at lap Z = 0 (lookup sprite, mirrored) */

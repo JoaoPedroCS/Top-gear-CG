@@ -47,31 +47,116 @@ def scaled(src: Image.Image, w: int) -> Image.Image:
 ROADLINE_W = 124   # múltiplo de 4: cada linha começa alinhada a uma palavra da SDRAM
 ROADLINE_ROWS = 112
 
+FOG_RGB = (148, 172, 196)
+# (hw_max_inclusive, fog_factor) ordered from farthest (horizon) to nearest fog band:
+#   r=3..5   <=> hw=3..5    -> t=0.72
+#   r=6..9   <=> hw=6..10   -> t=0.56
+#   r=10..15 <=> hw=11..16  -> t=0.40
+#   r=16..23 <=> hw=18..25  -> t=0.24
+#   r=24..33 <=> hw=27..37  -> t=0.11
+#   r>=34    <=> hw>=38     -> t=0.00 (clear foreground)
+FOG_HW_BANDS = (
+    (5,  0.72),
+    (10, 0.56),
+    (17, 0.40),
+    (26, 0.24),
+    (37, 0.11),
+)
+
+
+def fog_factor(hw: int) -> float:
+    for hw_max, t in FOG_HW_BANDS:
+        if hw <= hw_max:
+            return t
+    return 0.0
+
+
+def blend_fog(c: tuple[int, int, int], t: float) -> tuple[int, int, int]:
+    if t <= 0.0:
+        return c
+    return (
+        round(c[0] + (FOG_RGB[0] - c[0]) * t),
+        round(c[1] + (FOG_RGB[1] - c[1]) * t),
+        round(c[2] + (FOG_RGB[2] - c[2]) * t),
+    )
+
 
 def roadline(light: bool) -> Image.Image:
     """Tabela de meias-linhas de pista: a linha `hw` contém (da direita p/ esquerda)
-    meia faixa central, asfalto, zebra e grama (opaca até 124 px do centro).
+    meia faixa central, asfalto com textura/marcas de pneu, borda contínua, zebra 3D
+    e grama com sombra e névoa de profundidade (opaca até 124 px do centro).
     O renderer copia só a linha necessária e a desenha 2x (normal + espelhada)."""
-    grass = (36, 152, 48) if light else (24, 124, 36)
-    road = (112, 112, 124) if light else (92, 92, 104)
-    curb = (244, 244, 244) if light else (224, 36, 36)
-    paint = (248, 248, 224)   # mesma cor de stripe_white.png
+    grass_base   = (36, 152, 48) if light else (24, 124, 36)
+    grass_shadow = (18, 96, 26)  if light else (12, 76, 20)
+    road_base    = (112, 112, 124) if light else (92, 92, 104)
+    road_hi      = (120, 120, 132) if light else (100, 100, 112)
+    road_lo      = (102, 102, 114) if light else (82, 82, 94)
+    road_tire    = (96, 96, 108)   if light else (78, 78, 90)
+    curb_hi      = (252, 252, 252) if light else (244, 64, 56)
+    curb_mid     = (238, 238, 242) if light else (224, 36, 36)
+    curb_sh      = (176, 176, 188) if light else (156, 20, 24)
+    paint_center = (248, 248, 224)   # mesma cor de stripe_white.png
+    paint_edge   = (236, 236, 224) if light else (208, 208, 204)
+
     im = Image.new("RGBA", (ROADLINE_W, ROADLINE_ROWS), (0, 0, 0, 0))
     px = im.load()
     for hw in range(ROADLINE_ROWS):
+        t = fog_factor(hw)
         cw = (hw >> 3) + 1
         half_stripe = ((hw >> 5) + 1) if light else 0
+        edge_w = max(1, hw >> 5)
+        edge_inset = (hw >> 5) if hw >= 20 else 0
+        edge_outer = hw - edge_inset
+        curb_sh_w = max(1, cw >> 2)
+        grass_sh_w = max(1, cw >> 2) if hw >= 18 else 0
         for i in range(ROADLINE_W):
             x = ROADLINE_W - 1 - i          # i = distância ao centro da pista
             if i < half_stripe and hw >= 4:
-                c = paint
+                c = paint_center
             elif i < hw:
-                c = road
+                if hw >= 10 and (edge_outer - edge_w) <= i < edge_outer:
+                    c = paint_edge
+                else:
+                    u64 = (i * 64) // hw
+                    if hw >= 16 and ((18 <= u64 <= 24) or (38 <= u64 <= 44)):
+                        c = road_tire
+                    elif hw >= 18:
+                        ub = (i * 28) // hw
+                        h = (ub * 37 + (hw >> 1) * 17 + (11 if light else 0)) & 7
+                        c = road_hi if h == 0 else (road_lo if h == 1 else road_base)
+                    else:
+                        c = road_base
             elif i < hw + cw:
-                c = curb
+                ci = i - hw
+                if cw >= 4 and ci == 0:
+                    c = curb_hi
+                elif cw >= 4 and ci >= cw - curb_sh_w:
+                    c = curb_sh
+                else:
+                    c = curb_mid
+            elif i < hw + cw + grass_sh_w:
+                c = grass_shadow
             else:
-                c = grass
-            px[x, hw] = c + (255,)
+                c = grass_base
+            px[x, hw] = blend_fog(c, t) + (255,)
+    assert len({p[:3] for p in im.getdata()}) <= 255
+    return im
+
+
+def grass_fog() -> Image.Image:
+    """Faixas de grama externa com névoa para r=3..33 (5 faixas x 2 fases x 4 linhas)."""
+    band_factors = (0.11, 0.24, 0.40, 0.56, 0.72)
+    im = Image.new("RGBA", (ROADLINE_W, 40), (0, 0, 0, 0))
+    px = im.load()
+    for b, t in enumerate(band_factors):
+        for phase in (0, 1):
+            grass_base = (36, 152, 48) if phase == 0 else (24, 124, 36)
+            col = blend_fog(grass_base, t) + (255,)
+            slot = b * 2 + phase
+            for row in range(slot * 4, slot * 4 + 4):
+                for x in range(ROADLINE_W):
+                    px[x, row] = col
+    assert len({p[:3] for p in im.getdata()}) <= 255
     return im
 
 
@@ -96,6 +181,8 @@ def main() -> None:
     made = []
     checker().save(SPR / "checker_line.png")
     made.append("checker_line.png")
+    grass_fog().save(SPR / "grass_fog.png")
+    made.append("grass_fog.png")
     for light in (True, False):
         name = "roadline_light.png" if light else "roadline_dark.png"
         roadline(light).save(SPR / name)
