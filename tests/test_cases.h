@@ -385,7 +385,23 @@ static void test_slipstream(void) {
     CHECK(spd_draft > spd_ctrl);
 }
 
+/* ===== 2.6 Superficies (grama reduz esterco, zebra vibra) ===== */
+static void test_surfaces(void) {
+    boot(); g.sel_track = 0; start_green();
+    put_player(100, 0, 200);
+    for (int i = 0; i < 8; i++) step(B_X | B_RIGHT, 0);
+    int16_t road_dx = g.player_x;
+
+    boot(); g.sel_track = 0; start_green();
+    put_player(100, -150, 200);
+    for (int i = 0; i < 8; i++) step(B_X | B_RIGHT, 0);
+    int16_t grass_dx = (int16_t)(g.player_x - (-150));
+
+    CHECK(grass_dx < road_dx);
+}
+
 static void run_all(void) {
+    test_surfaces();
     test_slipstream();
     test_lateral_inertia();
     test_brake_flag();

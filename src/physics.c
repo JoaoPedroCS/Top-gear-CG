@@ -323,10 +323,15 @@ void game_update_race(uint32_t btn, uint32_t edge) {
         g.speed += (int16_t)(-4 + slope_acc);
     }
 
-    /* Offroad drag (beyond +-124 world units, unless inside pit lane) */
+    /* Offroad drag & curb rumble (beyond +-124 / +-112, unless inside pit lane or pit ramp) */
     bool offroad = (g.player_x < -124 || g.player_x > 124);
-    if (offroad && !g.in_pit && g.speed > 170) {
+    bool on_grass = offroad && !g.in_pit &&
+                    !(g.player_x > 124 && track_is_pit_z((g.player_z % TRACK_LEN) >> 4));
+    if (on_grass && g.speed > 170) {
         g.speed -= 9;
+    } else if (!offroad && !g.in_pit && (g.player_x < -112 || g.player_x > 112) && g.speed > 300) {
+        g.speed -= 1;
+        if ((g.tick & 7u) == 0) riscplay_audio_sfx_noise(2, 30, 5);
     }
 
     if (g.speed < 0) g.speed = 0;
@@ -354,6 +359,7 @@ void game_update_race(uint32_t btn, uint32_t edge) {
     /* Lateral movement: proportional to speed at low speed, full response above 128 */
     int32_t spd_scale = (g.speed >= 128) ? 128 : g.speed;
     int32_t turn_rate = (((int32_t)g.steer * (int32_t)(spec->grip + 10) * spd_scale) >> 12);
+    if (on_grass) turn_rate >>= 1;
 
     /* Smooth centrifugal force pushes car outward on curves */
     int32_t centrif = (((int32_t)cur_curve_fp * (int32_t)(g.speed >> 4)) >> 7);
