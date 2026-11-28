@@ -290,46 +290,51 @@ static void render_title(uint32_t fb) {
     draw_sprite(fb, &s_logo_l, 58, 4);
     draw_sprite(fb, &s_logo_r, 160, 4);
 
-    /* Selected car side view */
-    draw_sprite(fb, &CAR_SPR[g.sel_car][POSE_SIDE], 20, 108);
+    /* Selected car side view (centered above stats, shared wheel baseline) */
+    const Sprite *car_spr = &CAR_SPR[g.sel_car][POSE_SIDE];
+    draw_sprite(fb, car_spr, 69 - ((int32_t)car_spr->w >> 1), 127 - (int32_t)car_spr->h);
 
-    /* Selected car stat bars (Speed / Accel / Grip / Economy) */
+    /* Selected car stat bars (Speed / Accel / Grip / Fuel Economy) */
     const CarSpec *sp = &CAR_SPECS[g.sel_car];
-    int32_t w_spd  = ((int32_t)(sp->max_speed - 420) * 60) / 105;
-    int32_t w_acc  = ((int32_t)(sp->accel - 5) * 60) / 7;
-    int32_t w_grip = ((int32_t)(sp->grip  - 6) * 60) / 7;
-    int32_t w_eco  = ((int32_t)(7 - sp->fuel_burn) * 60) / 5;
-    if (w_spd  > 60) w_spd  = 60;
-    if (w_acc  > 60) w_acc  = 60;
-    if (w_grip > 60) w_grip = 60;
-    if (w_eco  > 60) w_eco  = 60;
+    int32_t stats[4] = {
+        ((int32_t)(sp->max_speed - 420) * 60) / 105,
+        ((int32_t)(sp->accel - 5) * 60) / 7,
+        ((int32_t)(sp->grip  - 6) * 60) / 7,
+        ((int32_t)(7 - sp->fuel_burn) * 60) / 5
+    };
+    static const char *const STAT_NAMES[4] = { "SPEED", "ACCEL", "GRIP", "FUEL" };
 
-    draw_panel(fb, 20, 142, 92, 22);
-    draw_solid(fb, BAR_RED_ADDR,   BAR_RED_PALETTE_ADDR,   24, 145, w_spd,  3);
-    draw_solid(fb, BAR_GREEN_ADDR, BAR_GREEN_PALETTE_ADDR, 24, 150, w_acc,  3);
-    draw_solid(fb, BAR_GREEN_ADDR, BAR_GREEN_PALETTE_ADDR, 24, 155, w_grip, 3);
-    draw_solid(fb, BAR_GREEN_ADDR, BAR_GREEN_PALETTE_ADDR, 24, 160, w_eco,  3);
+    draw_panel(fb, 14, 128, 110, 38);
+    for (int i = 0; i < 4; i++) {
+        int32_t w = stats[i];
+        if (w < 0)  w = 0;
+        if (w > 60) w = 60;
+        int32_t y = 129 + i * 9;
+        draw_text(fb, STAT_NAMES[i], 18, y);
+        draw_solid(fb, ROAD_DARK_ADDR, ROAD_DARK_PALETTE_ADDR, 58, y + 3, 60, 3);
+        draw_solid(fb, BAR_GREEN_ADDR, BAR_GREEN_PALETTE_ADDR, 58, y + 3, w,  3);
+    }
 
     /* Race setup: one row per option, the selected one is marked */
-    draw_panel(fb, 132, 97, 174, 65);
+    draw_panel(fb, 132, 97, 174, 69);
     static const char *const MENU_NAMES[MENU_ROWS] = { "CAR", "TRACK", "LAPS", "RIVALS", "GEARS" };
     for (int i = 0; i < MENU_ROWS; i++) {
-        int32_t y = 101 + i * 12;
+        int32_t y = 103 + i * 12;
         if (i == g.menu_row)
             draw_solid(fb, BAR_RED_ADDR, BAR_RED_PALETTE_ADDR, 136, y + 2, 4, 5);
         draw_text(fb, MENU_NAMES[i], 144, y);
     }
-    draw_text(fb, CAR_NAMES[g.sel_car], 200, 101);
-    draw_sprite(fb, &FLAG_SPR[g.sel_track], 200, 113);
-    draw_text(fb, TRACK_NAMES[g.sel_track], 224, 113);
-    draw_number(fb, g.total_laps, 200, 125, 1);
-    draw_number(fb, g.num_rivals, 200, 137, 1);
-    draw_text(fb, g.manual_gear ? "MANUAL" : "AUTO", 200, 149);
+    draw_text(fb, CAR_NAMES[g.sel_car], 200, 103);
+    draw_sprite(fb, &FLAG_SPR[g.sel_track], 200, 115);
+    draw_text(fb, TRACK_NAMES[g.sel_track], 224, 115);
+    draw_number(fb, g.total_laps, 200, 127, 1);
+    draw_number(fb, g.num_rivals, 200, 139, 1);
+    draw_text(fb, g.manual_gear ? "MANUAL" : "AUTO", 200, 151);
 
     /* Blinking START prompt */
     if ((g.frame & 31u) < 22u) {
         static const Sprite s_start = SPR(LBL_START);
-        draw_sprite(fb, &s_start, 114, 168);
+        draw_sprite(fb, &s_start, 114, 169);
     }
 
     render_fps(fb, 294, 4);
