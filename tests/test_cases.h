@@ -59,7 +59,141 @@ static void test_lap_count_follows_menu(void) {
     CHECK(g.state == STATE_FINISH);
 }
 
+/* ===== 1.2 Pit stop ===== */
+#define ZU(lap_u) ((int32_t)(lap_u) << 4)
+
+static void put_player(int lap_u, int x, int speed) {
+    g.player_z = ZU(lap_u); g.player_x = (int16_t)x; g.speed = (int16_t)speed; g.steer = 0;
+    for (int i = 0; i < MAX_RIVALS; i++) g.rivals[i].z = ZU(lap_u + 1500 + i * 100);
+}
+
+static void test_pit_limiter_and_refuel(void) {
+    boot(); start_green();
+    put_player(3200, PIT_LANE_X, 400);
+    g.fuel = 300; g.nitros = 1;
+    for (int i = 0; i < 25; i++) { g.player_x = PIT_LANE_X; step(B_X, 0); }
+    CHECK(g.in_pit == 1);
+    CHECK(g.speed <= PIT_LIMIT + 4);
+    CHECK(g.fuel > 450);
+    CHECK(g.nitros == 1);                       /* só gasolina */
+}
+
+static void test_pit_full_tank_during_one_pass(void) {
+    boot(); start_green();
+    put_player(PIT_START_U, PIT_LANE_X, PIT_LIMIT);
+    g.fuel = 100;
+    while ((g.player_z >> 4) < PIT_END_U) { g.player_x = PIT_LANE_X; step(B_X, 0); }
+    CHECK(g.fuel >= 900);
+}
+
+static void test_pit_wall_blocks_from_both_sides(void) {
+    boot(); start_green();
+    put_player(PIT_WALL_START_U + 40, PIT_ROAD_MAX_X - 4, 300);
+    for (int i = 0; i < 12; i++) step(B_X | B_RIGHT, 0);
+    CHECK(g.player_x <= PIT_ROAD_MAX_X);
+    CHECK(g.in_pit == 0);
+    put_player(PIT_WALL_START_U + 40, PIT_LANE_MIN_X + 4, 150);
+    for (int i = 0; i < 12; i++) step(B_X | B_LEFT, 0);
+    CHECK(g.player_x >= PIT_LANE_MIN_X);
+    CHECK(g.in_pit == 1);
+}
+
+static void test_pit_ramps_are_open(void) {
+    boot(); start_green();
+    put_player(PIT_START_U + 4, 120, 150);
+    for (int i = 0; i < 10; i++) step(B_X | B_RIGHT, 0);
+    CHECK(g.player_x > PIT_DIVIDER_X);
+}
+
+static void test_no_pit_outside_zone(void) {
+    boot(); start_green();
+    put_player(1000, PIT_LANE_X, 300);
+    g.fuel = 300;
+    step(B_X, 0);
+    CHECK(g.in_pit == 0 && g.fuel <= 300);
+}
+
+static void test_fuel_makes_pit_strategic(void) {
+    boot(); start_green();
+    put_player(10, 0, 490);
+    g.total_laps = 5;
+    int32_t start = g.player_z;
+    while (g.fuel > 0 && g.player_z - start < TRACK_LEN * 4) { g.player_x = 0; step(B_X, 0); }
+    /* um tanque dura entre 1,5 e 2,6 voltas */
+    CHECK(g.player_z - start > TRACK_LEN * 3 / 2);
+    CHECK(g.player_z - start < TRACK_LEN * 13 / 5);
+}
+
+static void test_low_fuel_rival_uses_pit(void) {
+    boot(); g.num_rivals = 1; start_green();
+    Rival *rv = &g.rivals[0];
+    put_player(1000, 0, 0);
+    rv->z = ZU(2700); rv->x = -64; rv->target_x = -64; rv->speed = 390; rv->fuel = 300;
+    int entered = 0, refueled = 0, crossed_wall = 0, max_pit_speed = 0;
+    for (int i = 0; i < 400 && (rv->z >> 4) < 3650; i++) {
+        int before = rv->x;
+        step(0, 0);
+        int u = rv->z >> 4;
+        if (rv->pit_state == PIT_REFUELING) {
+            refueled = 1;
+            if (u > PIT_WALL_START_U + 40 && rv->speed > max_pit_speed) max_pit_speed = rv->speed;
+        }
+        if (rv->pit_state != PIT_NONE) entered = 1;
+        if (u >= PIT_WALL_START_U && u < PIT_WALL_END_U &&
+            ((before <= PIT_ROAD_MAX_X) != (rv->x <= PIT_ROAD_MAX_X))) crossed_wall = 1;
+    }
+    CHECK(entered && refueled);
+    CHECK(!crossed_wall);
+    CHECK(max_pit_speed > 0 && max_pit_speed <= PIT_LIMIT + 8);
+    CHECK(rv->fuel > 850);
+    for (int i = 0; i < 90; i++) step(0, 0);
+    CHECK(rv->pit_state == PIT_NONE && rv->x <= 100);
+}
+
+static void test_full_rival_ignores_pit_and_empty_rival_crawls(void) {
+    boot(); g.num_rivals = 1; start_green();
+    put_player(1000, 0, 0);
+    Rival *rv = &g.rivals[0];
+    rv->z = ZU(2700); rv->fuel = 1000; rv->speed = 390;
+    for (int i = 0; i < 60; i++) { step(0, 0); CHECK(rv->pit_state == PIT_NONE); }
+    rv->z = ZU(1600); rv->fuel = 0;
+    for (int i = 0; i < 200; i++) step(0, 0);
+    CHECK(rv->speed <= 115);
+}
+
+static void test_rivals_finish_five_laps_with_fuel(void) {
+    boot(); g.num_rivals = 5; g.total_laps = 5; start_green();
+    int ran_dry = 0;
+    for (int i = 0; i < 6000; i++) {
+        g.player_z = ZU(100); g.speed = 0; g.player_x = -170;
+        step(0, 0);
+        for (int k = 0; k < 5; k++)
+            if (g.rivals[k].fuel <= 0 && g.rivals[k].z < TRACK_LEN * 5) ran_dry = 1;
+    }
+    CHECK(!ran_dry);
+}
+
+static void test_wall_stops_cross_collision(void) {
+    boot(); g.num_rivals = 1; start_green();
+    put_player(3250, PIT_ROAD_MAX_X, 200);
+    g.rivals[0].z = g.player_z + (6 << 4);
+    g.rivals[0].x = PIT_LANE_MIN_X + 4; g.rivals[0].target_x = g.rivals[0].x;
+    g.rivals[0].pit_state = PIT_REFUELING; g.rivals[0].speed = 170; g.rivals[0].fuel = 500;
+    step(B_X, 0);
+    CHECK(g.hit_cooldown == 0);
+}
+
 static void run_all(void) {
+    test_pit_limiter_and_refuel();
+    test_pit_full_tank_during_one_pass();
+    test_pit_wall_blocks_from_both_sides();
+    test_pit_ramps_are_open();
+    test_no_pit_outside_zone();
+    test_fuel_makes_pit_strategic();
+    test_low_fuel_rival_uses_pit();
+    test_full_rival_ignores_pit_and_empty_rival_crawls();
+    test_rivals_finish_five_laps_with_fuel();
+    test_wall_stops_cross_collision();
     test_menu_defaults();
     test_menu_navigation();
     test_grid_follows_menu();

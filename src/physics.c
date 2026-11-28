@@ -16,6 +16,57 @@ static const int16_t RIVAL_LANES[3] = { -64, 0, 64 };
 /* Cruise speed per rival (kept in a narrow band so 5 rivals stay catchable) */
 static const int16_t RIVAL_PACE[MAX_RIVALS] = { 375, 401, 427, 388, 414 };
 
+static bool in_wall_section(int32_t lap_u) {
+    return lap_u >= PIT_WALL_START_U && lap_u < PIT_WALL_END_U;
+}
+
+/* The divider cannot be crossed: x stays on the side where it was (prev_x) */
+static int16_t pit_wall_clamp(int16_t prev_x, int16_t x) {
+    if (prev_x > PIT_DIVIDER_X) return (x < PIT_LANE_MIN_X) ? PIT_LANE_MIN_X : x;
+    return (x > PIT_ROAD_MAX_X) ? PIT_ROAD_MAX_X : x;
+}
+
+static int16_t approach(int16_t v, int16_t target, int16_t step) {
+    if (v < target) { v += step; if (v > target) v = target; }
+    else if (v > target) { v -= step; if (v < target) v = target; }
+    return v;
+}
+
+/* Rival pit strategy: decide before the zone, refuel while driving, merge back */
+static void rival_pit_update(Rival *rv, int32_t lap_u) {
+    switch (rv->pit_state) {
+    case PIT_NONE:
+        if (lap_u >= PIT_START_U - 320 && lap_u < PIT_START_U - 200) {
+            bool last_lap = rv->z >= mul_small(TRACK_LEN, (uint32_t)(g.total_laps - 1));
+            if (rv->fuel < (last_lap ? RIVAL_LAST_FUEL : RIVAL_PIT_FUEL))
+                rv->pit_state = PIT_ENTERING;
+        }
+        break;
+    case PIT_ENTERING:
+        /* move to the road edge first, then into the lane through the open ramp */
+        rv->target_x = (lap_u >= PIT_START_U) ? PIT_LANE_X : 100;
+        if (lap_u >= PIT_START_U && rv->x > PIT_DIVIDER_X) {
+            rv->pit_state = PIT_REFUELING;
+        } else if (in_wall_section(lap_u) && rv->x <= PIT_DIVIDER_X) {
+            rv->pit_state = PIT_EXITING;            /* missed the entrance */
+        }
+        break;
+    case PIT_REFUELING:
+        rv->target_x = PIT_LANE_X;
+        rv->fuel += PIT_REFUEL;
+        if (rv->fuel > 1000) rv->fuel = 1000;
+        if (lap_u >= PIT_WALL_END_U || lap_u < PIT_START_U) rv->pit_state = PIT_EXITING;
+        break;
+    default:
+        rv->target_x = 64;
+        if (rv->x <= 100) {
+            rv->pit_state = PIT_NONE;
+            rv->lane_timer = 60;
+        }
+        break;
+    }
+}
+
 static void trigger_bubble(uint8_t id, uint16_t frames) {
     g.bubble_id = id;
     g.bubble_timer = frames;
@@ -72,6 +123,8 @@ void game_start_race(void) {
         g.rivals[i].target_x = g.rivals[i].x;
         g.rivals[i].lane_timer = (uint8_t)(75 + i * 35);
         g.rivals[i].speed = (int16_t)(330 + i * 24);
+        g.rivals[i].fuel = 1000;
+        g.rivals[i].pit_state = PIT_NONE;
     }
 
     riscplay_audio_stop();
@@ -232,6 +285,8 @@ void game_update_race(uint32_t btn, uint32_t edge) {
     track_sample_smooth(g.sel_track, g.player_z >> 4, &cur_curve_fp, &cur_hill_fp);
     (void)cur_hill_fp;
 
+    int16_t prev_x = g.player_x;
+
     /* Smooth steering (-STEER_MAX .. +STEER_MAX) */
     int16_t steer_req = 0;
     if (BTN_LEFT(btn))  steer_req -= STEER_MAX;
@@ -265,19 +320,31 @@ void game_update_race(uint32_t btn, uint32_t edge) {
     /* Advance along track */
     g.player_z += (g.speed >> 2);
 
-    /* Fuel consumption (1 full tank lasts ~1.7 laps -> strategic pit stop!) */
-    if (g.speed > 20 && (g.tick & 7u) == 0 && g.fuel > 0) {
+    /* Fuel consumption (a full tank lasts about 2 laps -> strategic pit stop!) */
+    if (g.speed > 20 && (g.tick & FUEL_TICK_MASK) == 0 && g.fuel > 0) {
         g.fuel -= (int16_t)(spec->fuel_burn + (g.nitro_timer ? 3 : 0));
         if (g.fuel < 0) g.fuel = 0;
     }
 
-    /* Pit stop on right shoulder inside pit zone */
+    /* Pit lane on the right: divider wall, speed limiter and fuel only */
     int32_t lap_u = (g.player_z % TRACK_LEN) >> 4;
-    g.in_pit = (track_is_pit_z(lap_u) && g.player_x > 110) ? 1 : 0;
+    bool wall_here = in_wall_section(lap_u);
+    if (wall_here) {
+        int16_t kept = pit_wall_clamp(prev_x, g.player_x);
+        if (kept != g.player_x) {                   /* scraping the wall */
+            g.player_x = kept;
+            if (g.speed > 120) g.speed -= 4;
+            if ((g.tick & 7u) == 0) riscplay_audio_sfx_noise(2, 40, 8);
+        }
+    }
+    g.in_pit = (track_is_pit_z(lap_u) && g.player_x > PIT_DIVIDER_X) ? 1 : 0;
     if (g.in_pit) {
-        if (g.speed > 175) g.speed -= 10;
+        if (g.speed > PIT_LIMIT) {
+            g.speed -= 20;
+            if (g.speed < PIT_LIMIT) g.speed = PIT_LIMIT;
+        }
         if (g.fuel < 1000) {
-            g.fuel += 22;
+            g.fuel += PIT_REFUEL;
             if (g.fuel > 1000) g.fuel = 1000;
             if ((g.tick & 7u) == 0) riscplay_audio_sfx_tone(920, 45, 9);
         }
@@ -290,44 +357,59 @@ void game_update_race(uint32_t btn, uint32_t edge) {
         int16_t base_spd = (int16_t)(RIVAL_PACE[i] + ((int16_t)g.sel_track * 8));
         int32_t dz_ahead = rv->z - g.player_z;
 
-        /* Gentle rubber-banding keeps rivals engaging across all 3 laps */
+        /* Gentle rubber-banding keeps rivals engaging for the whole race */
         if (dz_ahead < -(500 << 4))      base_spd += 75;
         else if (dz_ahead < -(180 << 4)) base_spd += 35;
         else if (dz_ahead > (650 << 4))  base_spd -= 55;
         else if (dz_ahead > (300 << 4))  base_spd -= 25;
 
-        if (rv->speed < base_spd) rv->speed += 2;
-        else if (rv->speed > base_spd) rv->speed -= 2;
+        int32_t rlap_u = (rv->z % TRACK_LEN) >> 4;
+        rival_pit_update(rv, rlap_u);
+        bool limited = rv->pit_state == PIT_REFUELING ||
+                       (rv->pit_state == PIT_ENTERING && rlap_u >= PIT_START_U);
+        if (rv->fuel <= 0) base_spd = 110;
+
+        if (limited) {
+            rv->speed = approach(rv->speed, PIT_LIMIT, 10);
+        } else {
+            rv->speed = approach(rv->speed, base_spd, 2);
+        }
 
         rv->z += (rv->speed >> 2);
 
-        /* Smooth lane changes instead of teleporting */
-        if (rv->lane_timer > 0) {
-            rv->lane_timer--;
-        } else {
-            uint8_t lane_idx = (uint8_t)((g.tick + (uint32_t)i * 37u) % 3u);
-            int16_t cand_x = RIVAL_LANES[lane_idx];
-            /* Avoid swerving right into the player if very close */
-            if (dz_ahead > -(140 << 4) && dz_ahead < (180 << 4)) {
-                int16_t pdiff = (int16_t)(cand_x - g.player_x);
-                if (pdiff > -44 && pdiff < 44) {
-                    cand_x = (g.player_x > 0) ? -64 : 64;
-                }
-            }
-            rv->target_x = cand_x;
-            rv->lane_timer = (uint8_t)(95 + ((g.tick + (uint32_t)i * 29u) & 63u));
+        if (rv->speed > 20 && (g.tick & FUEL_TICK_MASK) == 0 && rv->fuel > 0) {
+            rv->fuel -= RIVAL_BURN;
+            if (rv->fuel < 0) rv->fuel = 0;
         }
 
-        if (rv->x < rv->target_x) {
-            rv->x += 2;
-            if (rv->x > rv->target_x) rv->x = rv->target_x;
-        } else if (rv->x > rv->target_x) {
-            rv->x -= 2;
-            if (rv->x < rv->target_x) rv->x = rv->target_x;
+        /* Smooth lane changes instead of teleporting (pit moves are faster) */
+        if (rv->pit_state == PIT_NONE) {
+            if (rv->lane_timer > 0) {
+                rv->lane_timer--;
+            } else {
+                uint8_t lane_idx = (uint8_t)((g.tick + (uint32_t)i * 37u) % 3u);
+                int16_t cand_x = RIVAL_LANES[lane_idx];
+                /* Avoid swerving right into the player if very close */
+                if (dz_ahead > -(140 << 4) && dz_ahead < (180 << 4)) {
+                    int16_t pdiff = (int16_t)(cand_x - g.player_x);
+                    if (pdiff > -44 && pdiff < 44) {
+                        cand_x = (g.player_x > 0) ? -64 : 64;
+                    }
+                }
+                rv->target_x = cand_x;
+                rv->lane_timer = (uint8_t)(95 + ((g.tick + (uint32_t)i * 29u) & 63u));
+            }
         }
+
+        int16_t side_step = (rv->pit_state == PIT_NONE) ? 2 :
+                            (rv->pit_state == PIT_ENTERING) ? 6 : 4;
+        rv->x = approach(rv->x, rv->target_x, side_step);
 
         /* Collision: both Z values are the cars' real (rear-bumper) positions */
-        if (g.hit_cooldown == 0) {
+        /* ... and nobody collides through the pit divider */
+        bool split_by_wall = wall_here &&
+            ((g.player_x > PIT_DIVIDER_X) != (rv->x > PIT_DIVIDER_X));
+        if (g.hit_cooldown == 0 && !split_by_wall) {
             int32_t dz = rv->z - g.player_z;
             if (dz > -(CAR_LEN_U << 4) && dz < (CAR_LEN_U << 4)) {
                 int16_t dx = (int16_t)(g.player_x - rv->x);
@@ -352,6 +434,8 @@ void game_update_race(uint32_t btn, uint32_t edge) {
             }
         }
     }
+
+    if (wall_here) g.player_x = pit_wall_clamp(prev_x, g.player_x);  /* after bumps */
 
     /* Standings are computed AFTER everyone moved, from the same Z used to draw */
     uint8_t rank = 1;

@@ -111,7 +111,7 @@ function bench(track){
       let m=BTN.UP;
       const z=rd32(vm,'player_z')>>4, lapu=z%3600, lap=rd8(vm,'lap'), x=rd16(vm,'player_x');
       maxLap=Math.max(maxLap,lap);
-      const target=(lap===2&&lapu>2980&&lapu<3520)?140:0;
+      const target=(lap===2&&lapu>2980&&lapu<3520)?170:0;
       if(x>target+12)m|=BTN.LEFT; else if(x<target-12)m|=BTN.RIGHT;
       if(rd8(vm,'in_pit'))pitted=true;
       if(st===2){raceFrames++; if(raceFrames%300>=150&&raceFrames%300<156)m|=BTN.TRI;
@@ -187,6 +187,7 @@ def make_scenes() -> list[dict]:
              rivals=((70, 0, 0), (480, 64, 1), (1500, -64, 3)), nitro_timer=50, fuel=120),
         race("pit_italia", 3, 3150, x=140, car=3, rivals=((-30, -64, 0), (140, 0, 2)),
              in_pit=1, fuel=200),
+        race("pit_mureta", 1, 3215, x=60, rivals=((150, 170, 0), (60, 0, 2))),
         {"name": "chegada", "g": dict(state=3, frame=0, speed=0, steer=0, sel_track=2,
                                       sel_car=1, player_z=40 << 4, player_x=0, hill_y_fp=0,
                                       horizon_fp=0, gear=1, nitros=0, nitro_timer=0, fuel=500,

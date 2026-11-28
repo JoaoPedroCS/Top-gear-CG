@@ -56,6 +56,22 @@ enum { MENU_CAR = 0, MENU_TRACK, MENU_LAPS, MENU_RIVALS, MENU_GEAR, MENU_ROWS };
 #define TRACK_LEN         (TRACK_LEN_UNITS << 4)
 #define PIT_START_U       3100
 #define PIT_END_U         3520
+/* Pit lane: open ramps at both ends, a divider wall in the middle section */
+#define PIT_WALL_START_U  3180
+#define PIT_WALL_END_U    3440
+#define PIT_DIVIDER_X     138   /* beyond this (inside the zone) = in the pit lane */
+#define PIT_ROAD_MAX_X    128   /* the wall keeps road cars at or below this ... */
+#define PIT_LANE_MIN_X    150   /* ... and pit-lane cars at or above this */
+#define PIT_LANE_X        170
+#define PIT_LIMIT         170   /* speed limiter inside the pit lane */
+#define PIT_REFUEL        8     /* fuel per 30 Hz tick (fuel only, no nitro) */
+#define FUEL_TICK_MASK    3u    /* one burn every 4 ticks: ~2 laps per tank */
+#define FUEL_WARN         450   /* blink PIT while about one lap of fuel is left */
+#define RIVAL_BURN        3
+#define RIVAL_PIT_FUEL    620   /* more than the worst-case lap: pit if below */
+#define RIVAL_LAST_FUEL   120   /* on the last lap only a nearly empty rival stops */
+
+enum { PIT_NONE = 0, PIT_ENTERING, PIT_REFUELING, PIT_EXITING };
 
 #define NUM_CARS          4
 #define NUM_TRACKS        4
@@ -97,6 +113,8 @@ typedef struct {
     uint8_t lane_timer; /* Frames until next lane decision */
     int16_t speed;
     uint8_t car_id;
+    uint8_t pit_state;  /* PIT_* */
+    int16_t fuel;       /* 0..1000 */
 } Rival;
 
 typedef struct {

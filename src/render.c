@@ -35,6 +35,8 @@ static uint8_t  ROW_FL[MAX_ROWS + 1];   /* FL_* bits */
 #define FL_START   2u                   /* start/finish line */
 #define FL_PIT     4u                   /* pit lane beside the road */
 #define FL_CHECK   8u                   /* checker phase */
+#define FL_PIT_SHIFT 4                  /* bits 4..6: pit lane ramp width, 1..4 */
+#define FL_WALL    128u                 /* pit divider wall */
 static uint8_t  g_tables_ready = 0;
 
 /* Row whose distance best matches dz (binary search on the decreasing ROW_Z
@@ -403,7 +405,7 @@ static void render_hud_side(uint32_t fb) {
         draw_solid(fb, HUD_PANEL_ADDR, HUD_PANEL_PALETTE_ADDR, 307, 121, 6, empty_h);
     }
 
-    if ((g.fuel < 240 || g.in_pit) && (g.frame & 15u) < 10u) {
+    if ((g.fuel < FUEL_WARN || g.in_pit) && (g.frame & 15u) < 10u) {
         draw_sprite(fb, &s_pit, 272, 148);
     }
 
@@ -555,7 +557,14 @@ static void render_race(uint32_t fb) {
 
         uint32_t fl = (uint32_t)(lap_u >> 5) & FL_STRIPE;
         if (lap_u < 10)                                   fl |= FL_START;
-        if (lap_u >= PIT_START_U && lap_u <= PIT_END_U)   fl |= FL_PIT;
+        if (lap_u >= PIT_START_U && lap_u <= PIT_END_U) {
+            int32_t ramp = lap_u - PIT_START_U;
+            if (PIT_END_U - lap_u < ramp) ramp = PIT_END_U - lap_u;
+            ramp = (ramp >> 4) + 1;                       /* lane tapers at the ends */
+            if (ramp > 4) ramp = 4;
+            fl |= FL_PIT | ((uint32_t)ramp << FL_PIT_SHIFT);
+            if (lap_u >= PIT_WALL_START_U && lap_u < PIT_WALL_END_U) fl |= FL_WALL;
+        }
         if ((lap_u >> 2) & 1)                             fl |= FL_CHECK;
 
         ROW_CX[r] = (int16_t)cx;
@@ -678,8 +687,17 @@ static void render_race(uint32_t fb) {
             if (r >= wide_from)
                 draw_solid(fb, rd_a, rd_p, cx - hw, hy + r, hw << 1, 1);
             /* Pit lane: asphalt continues over the right shoulder */
-            if (fl & FL_PIT)
-                draw_solid(fb, rd_a, rd_p, cx + hw, hy + r, (hw >> 3) + 1 + (hw >> 2) + 8, 1);
+            if (fl & FL_PIT) {
+                int32_t full = (hw >> 1) + (hw >> 4) + 4;     /* out to X ~ 200 */
+                int32_t from = cx + hw;
+                if (fl & FL_WALL) {          /* the right curb stays: it is the divider */
+                    int32_t cw = (hw >> 3) + 1;
+                    from += cw;
+                    full -= cw;
+                }
+                draw_solid(fb, rd_a, rd_p, from, hy + r,
+                           mul_small(full, (fl >> FL_PIT_SHIFT) & 7u) >> 2, 1);
+            }
         }
     }
     for (int32_t r = rbot; r >= wide_from; r--) {
@@ -742,7 +760,7 @@ static void render_race(uint32_t fb) {
         if (track_is_pit_z(prop_lap_u)) {
             if (r >= 40) {
                 const Sprite *pspr = (k & 1) ? &s_pit_w : &s_pit_l;
-                int32_t pit_x = ((PROP_SIDE_X + 36) * sx) >> 10;
+                int32_t pit_x = ((PROP_SIDE_X + 74) * sx) >> 10;   /* beyond the lane */
                 draw_sprite(fb, pspr, cx + pit_x - ((int32_t)pspr->w >> 1), py - (int32_t)pspr->h);
             }
         } else {
@@ -782,7 +800,7 @@ static void render_race(uint32_t fb) {
 
     /* Tire smoke on hard cornering or offroad */
     bool drifting = (g.steer <= -11 || g.steer >= 11);
-    bool offroad  = (g.player_x < -124 || g.player_x > 124);
+    bool offroad  = !g.in_pit && (g.player_x < -124 || g.player_x > 124);
     if ((offroad || drifting) && g.speed > 170) {
         static const Sprite s_smk1 = SPR(SMOKE_1);
         static const Sprite s_smk2 = SPR(SMOKE_2);
