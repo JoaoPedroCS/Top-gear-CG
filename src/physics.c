@@ -89,6 +89,7 @@ void game_init(void) {
     g.fps_frames = 0;
     g.fps_last_cs = hw_read_time_cs();
     g.braking = 0;
+    g.sliding = 0;
 }
 
 void game_start_race(void) {
@@ -98,6 +99,7 @@ void game_start_race(void) {
     g.player_x = -48;
     g.speed = 0;
     g.steer = 0;
+    g.lat_vel = 0;
     g.horizon_fp = 0;
     g.gear = 1;
     g.nitros = 3;
@@ -115,6 +117,7 @@ void game_start_race(void) {
     g.bubble_timer = 0;
     g.in_pit = 0;
     g.braking = 0;
+    g.sliding = 0;
 
     uint8_t cid = 0;
     for (int i = 0; i < g.num_rivals; i++) {
@@ -353,9 +356,15 @@ void game_update_race(uint32_t btn, uint32_t edge) {
     /* Smooth centrifugal force pushes car outward on curves */
     int32_t centrif = (((int32_t)cur_curve_fp * (int32_t)(g.speed >> 4)) >> 7);
 
-    g.player_x += (int16_t)(turn_rate - centrif);
-    if (g.player_x < -185) g.player_x = -185;
-    if (g.player_x >  185) g.player_x =  185;
+    int32_t target = turn_rate - centrif;
+    g.lat_vel += (int16_t)(((target << 2) - g.lat_vel) >> 1);
+    g.player_x += (int16_t)(g.lat_vel >> 2);
+    if (g.player_x < -185) { g.player_x = -185; g.lat_vel = 0; }
+    if (g.player_x >  185) { g.player_x =  185; g.lat_vel = 0; }
+
+    int32_t grip_lim = spec->grip >> 1;
+    g.sliding = (g.speed > 300 && (centrif > grip_lim || centrif < -grip_lim)) ? 1 : 0;
+    if (g.sliding && (g.tick & 7u) == 0) riscplay_audio_sfx_noise(1, 40, 6);
 
     update_horizon(cur_curve_fp);
 
@@ -375,6 +384,7 @@ void game_update_race(uint32_t btn, uint32_t edge) {
         int16_t kept = pit_wall_clamp(prev_x, g.player_x);
         if (kept != g.player_x) {                   /* scraping the wall */
             g.player_x = kept;
+            g.lat_vel = 0;
             if (g.speed > 120) g.speed -= 4;
             if ((g.tick & 7u) == 0) riscplay_audio_sfx_noise(2, 40, 8);
         }
@@ -468,6 +478,7 @@ void game_update_race(uint32_t btn, uint32_t edge) {
                         rv->z -= 160;
                     }
                     g.player_x += (dx >= 0) ? 24 : -24;
+                    g.lat_vel = 0;
                     if (g.player_x < -175) g.player_x = -175;
                     if (g.player_x >  175) g.player_x =  175;
                     g.hit_cooldown = 28;
@@ -478,7 +489,10 @@ void game_update_race(uint32_t btn, uint32_t edge) {
         }
     }
 
-    if (wall_here) g.player_x = pit_wall_clamp(prev_x, g.player_x);  /* after bumps */
+    if (wall_here) {
+        int16_t kept = pit_wall_clamp(prev_x, g.player_x);  /* after bumps */
+        if (kept != g.player_x) { g.player_x = kept; g.lat_vel = 0; }
+    }
 
     /* Standings are computed AFTER everyone moved, from the same Z used to draw */
     uint8_t rank = 1;
@@ -513,6 +527,7 @@ void game_update_race(uint32_t btn, uint32_t edge) {
 
 void game_update_finish(uint32_t edge) {
     g.braking = 0;
+    g.sliding = 0;
     /* Coast smoothly to a stop after crossing the finish line */
     if (g.speed > 0) {
         g.speed -= 6;

@@ -149,6 +149,7 @@ typedef struct {
     int16_t  player_x;      /* World X: 0 center, +-128 road edge */
     int16_t  speed;         /* 0..640 */
     int16_t  steer;         /* Smooth steer angle: -STEER_MAX..+STEER_MAX */
+    int16_t  lat_vel;       /* Lateral velocity in << 2 fixed-point */
     int32_t  horizon_fp;    /* Horizon scroll in << 4 pixels (0..HORIZON_WRAP_FP-1) */
 
     uint8_t  gear;
@@ -172,6 +173,7 @@ typedef struct {
     uint16_t bubble_timer;
     uint8_t  in_pit;
     uint8_t  braking;
+    uint8_t  sliding;
 
     Rival    rivals[MAX_RIVALS];
 } GameCtx;

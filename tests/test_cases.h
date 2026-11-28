@@ -338,7 +338,27 @@ static void test_brake_flag(void) {
     CHECK(g.braking == 0);      /* parado nao acende freio */
 }
 
+/* ===== 2.1 Inercia lateral e derrapagem ===== */
+static void test_lateral_inertia(void) {
+    boot(); g.sel_track = 0; start_green();
+    put_player(100, 0, 400);
+    for (int i = 0; i < 10; i++) step(B_X | B_RIGHT, 0);
+    CHECK(g.lat_vel > 0);
+    int16_t before_rel = g.player_x;
+    step(B_X, 0);
+    CHECK(g.player_x > before_rel);
+    for (int i = 0; i < 20; i++) step(B_X, 0);
+    CHECK(g.lat_vel >= -2 && g.lat_vel <= 2);
+
+    /* Fast cornering in Brazil curve (z=450, curve=-5) triggers mild slide */
+    boot(); g.sel_track = 1; start_green();
+    put_player(450, 0, 450);
+    step(B_X, 0);
+    CHECK(g.sliding == 1);
+}
+
 static void run_all(void) {
+    test_lateral_inertia();
     test_brake_flag();
     test_hills_affect_speed();
     test_pause_freezes_everything();

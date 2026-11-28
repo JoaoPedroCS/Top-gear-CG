@@ -1094,8 +1094,8 @@ static void render_race(uint32_t fb) {
     int32_t px = ps_cx - (ps_w >> 1);                   /* visible left edge */
     int32_t py = CAR_ROW_Y + 1 - (int32_t)ps->h + shake_y;
 
-    /* Tire smoke on hard cornering or offroad */
-    if ((offroad || drifting) && g.speed > 170) {
+    /* Tire smoke on hard cornering, sliding or offroad */
+    if ((offroad || drifting || g.sliding) && g.speed > 170) {
         static const Sprite s_smk1 = SPR(SMOKE_1);
         static const Sprite s_smk2 = SPR(SMOKE_2);
         const Sprite *sm = (g.frame & 4u) ? &s_smk1 : &s_smk2;
