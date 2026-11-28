@@ -38,9 +38,9 @@ TRACKS = ("USA", "Brasil", "Japao", "Italia")
 G_FIELDS = (
     "state sel_car sel_track frame player_z player_x speed steer horizon_fp hill_y_fp "
     "gear nitros nitro_timer fuel lap pos finish_pos count_timer bubble_timer in_pit rivals "
-    "menu_row total_laps num_rivals"
+    "menu_row total_laps num_rivals race_time_cs best_lap_cs menu_sel result_order"
 ).split()
-RIVAL_FIELDS = "z x speed car_id".split()
+RIVAL_FIELDS = "z x speed car_id finish_cs".split()
 
 
 def probe_offsets(prefix: str) -> dict:
@@ -145,13 +145,15 @@ function scene(sc){
       for(let i=0;i<f.length;i+=4)s+=String.fromCharCode(f[i],f[i+1],f[i+2]);
       shot=btoa(s);return;}
     for(const [k,v] of Object.entries(sc.g)){
-      if(['state','sel_car','sel_track','menu_row','total_laps','num_rivals','gear','nitros','lap','pos','finish_pos','in_pit'].includes(k))wr8(vm,k,v);
-      else if(['player_z','horizon_fp','frame'].includes(k))wr32(vm,k,v);
+      if(['state','sel_car','sel_track','menu_row','total_laps','num_rivals','gear','nitros','lap','pos','finish_pos','in_pit','menu_sel'].includes(k))wr8(vm,k,v);
+      else if(['player_z','horizon_fp','frame','race_time_cs','best_lap_cs'].includes(k))wr32(vm,k,v);
       else wr16(vm,k,v);
     }
     (sc.rivals||[]).forEach((r,i)=>{const p=A('rivals')+i*OFF['r_size'];
       vm.ramView.setInt32(p+OFF['r_z'],r.z,true); vm.ramView.setInt16(p+OFF['r_x'],r.x,true);
-      vm.ramView.setUint8(p+OFF['r_car_id'],r.car);});
+      vm.ramView.setUint8(p+OFF['r_car_id'],r.car);
+      if(r.finish!==undefined)vm.ramView.setInt32(p+OFF['r_finish_cs'],r.finish,true);});
+    (sc.order||[]).forEach((id,i)=>vm.ramView.setUint8(A('result_order')+i,id));
   };
   run(vm,()=>shot!==null);
   return {name:sc.name,rgb:shot,fault:vm.fault};
@@ -192,7 +194,13 @@ def make_scenes() -> list[dict]:
                                       sel_car=1, player_z=40 << 4, player_x=0, hill_y_fp=0,
                                       horizon_fp=0, gear=1, nitros=0, nitro_timer=0, fuel=500,
                                       lap=3, pos=2, finish_pos=2, bubble_timer=0, in_pit=0,
-                                      num_rivals=3, total_laps=3, count_timer=0)},
+                                      num_rivals=3, total_laps=3, count_timer=50)},
+        {"name": "resultado", "g": dict(state=3, frame=0, sel_car=1, count_timer=0,
+                                        num_rivals=5, race_time_cs=10473, best_lap_cs=3391,
+                                        menu_sel=1),
+         "rivals": [{"z": 0, "x": 0, "car": c, "finish": t} for c, t in
+                    ((0, 10311), (2, 10650), (3, 10702), (0, 10988), (2, 11204))],
+         "order": [0, 5, 1, 2, 3, 4]},
     ]
 
 

@@ -108,6 +108,9 @@ void game_start_race(void) {
     g.finish_pos = g.pos;
     g.race_start_cs = 0;
     g.race_time_cs = 0;
+    g.lap_start_cs = 0;
+    g.best_lap_cs = 0;
+    g.menu_sel = 0;
     g.hit_cooldown = 0;
     g.bubble_timer = 0;
     g.in_pit = 0;
@@ -125,6 +128,7 @@ void game_start_race(void) {
         g.rivals[i].speed = (int16_t)(330 + i * 24);
         g.rivals[i].fuel = 1000;
         g.rivals[i].pit_state = PIT_NONE;
+        g.rivals[i].finish_cs = 0;
     }
 
     riscplay_audio_stop();
@@ -188,6 +192,46 @@ static void update_horizon_and_hill(int16_t cur_curve_fp) {
     } else if (g.hill_y_fp > target_hill) {
         g.hill_y_fp -= 3;
         if (g.hill_y_fp < target_hill) g.hill_y_fp = target_hill;
+    }
+}
+
+/* Z of the finish line of the whole race */
+static int32_t race_goal_z(void) {
+    return mul_small(TRACK_LEN, g.total_laps);
+}
+
+/*
+ * Final classification, computed once when the player takes the flag. Rivals
+ * still on track get an estimated time from their remaining distance and speed.
+ */
+static void close_standings(void) {
+    uint32_t player_cs = g.race_time_cs;
+    for (int i = 0; i < g.num_rivals; i++) {
+        Rival *rv = &g.rivals[i];
+        if (rv->finish_cs) continue;
+        int32_t left = race_goal_z() - rv->z;
+        int32_t spd = (rv->speed > 200) ? rv->speed : 200;
+        int32_t ticks = left / (spd >> 2);
+        rv->finish_cs = player_cs + (uint32_t)((ticks * 10) / 3) + 1u;
+    }
+
+    int n = 0;
+    for (int id = 0; id <= g.num_rivals; id++) {          /* insertion sort */
+        bool is_player = (id == g.num_rivals);
+        uint32_t t = is_player ? player_cs : g.rivals[id].finish_cs;
+        int at = n++;
+        while (at > 0) {
+            uint8_t prev = g.result_order[at - 1];
+            uint32_t pt = (prev == RESULT_PLAYER) ? player_cs : g.rivals[prev].finish_cs;
+            /* a tie goes to the rival (it was already past the line) */
+            if (pt < t || (pt == t && !(prev == RESULT_PLAYER && !is_player))) break;
+            g.result_order[at] = prev;
+            at--;
+        }
+        g.result_order[at] = is_player ? RESULT_PLAYER : (uint8_t)id;
+    }
+    for (int i = 0; i < n; i++) {
+        if (g.result_order[i] == RESULT_PLAYER) g.finish_pos = (uint8_t)(i + 1);
     }
 }
 
@@ -376,6 +420,7 @@ void game_update_race(uint32_t btn, uint32_t edge) {
         }
 
         rv->z += (rv->speed >> 2);
+        if (!rv->finish_cs && rv->z >= race_goal_z()) rv->finish_cs = g.race_time_cs;
 
         if (rv->speed > 20 && (g.tick & FUEL_TICK_MASK) == 0 && rv->fuel > 0) {
             rv->fuel -= RIVAL_BURN;
@@ -447,11 +492,17 @@ void game_update_race(uint32_t btn, uint32_t edge) {
     /* Lap progression & finish */
     uint8_t cur_lap = (uint8_t)(1 + (g.player_z / TRACK_LEN));
     if (cur_lap > g.lap) {
+        uint32_t lap_cs = g.race_time_cs - g.lap_start_cs;
+        g.lap_start_cs = g.race_time_cs;
+        if (!g.best_lap_cs || lap_cs < g.best_lap_cs) g.best_lap_cs = lap_cs;
+
         g.lap = cur_lap;
         if (g.lap > g.total_laps) {
             g.lap = g.total_laps;
-            g.finish_pos = g.pos;
+            close_standings();
             g.state = STATE_FINISH;
+            g.count_timer = FINISH_DELAY;
+            g.menu_sel = RESULT_RESTART;
             riscplay_audio_play_song(&tg_win_song);
             riscplay_audio_update_ms(1);
             return;
@@ -476,8 +527,21 @@ void game_update_finish(uint32_t edge) {
     if (g.steer > 0) g.steer--;
     else if (g.steer < 0) g.steer++;
 
+    /* A short coast first, so a held accelerator cannot skip the results */
+    if (g.count_timer > 0) {
+        g.count_timer--;
+        return;
+    }
+    if (BTN_UP(edge) || BTN_DOWN(edge) || BTN_LEFT(edge) || BTN_RIGHT(edge)) {
+        g.menu_sel ^= 1;
+        riscplay_audio_sfx_tone(620, 40, 8);
+    }
     if (BTN_X(edge)) {
-        g.state = STATE_TITLE;
-        riscplay_audio_stop();
+        if (g.menu_sel == RESULT_RESTART) {
+            game_start_race();
+        } else {
+            g.state = STATE_TITLE;
+            riscplay_audio_stop();
+        }
     }
 }

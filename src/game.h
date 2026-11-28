@@ -29,6 +29,11 @@ enum {
 /* Title menu rows (UP/DOWN selects, LEFT/RIGHT changes) */
 enum { MENU_CAR = 0, MENU_TRACK, MENU_LAPS, MENU_RIVALS, MENU_GEAR, MENU_ROWS };
 
+/* Result screen options */
+enum { RESULT_RESTART = 0, RESULT_MENU };
+#define FINISH_DELAY      90            /* ticks coasting before the result table */
+#define RESULT_PLAYER     MAX_RIVALS    /* id of the player in result_order[] */
+
 /* ===== Core world & road constants ===== */
 #define BASE_HORIZON      76
 
@@ -115,6 +120,7 @@ typedef struct {
     uint8_t car_id;
     uint8_t pit_state;  /* PIT_* */
     int16_t fuel;       /* 0..1000 */
+    uint32_t finish_cs; /* race time at the flag (0 = still racing) */
 } Rival;
 
 typedef struct {
@@ -152,6 +158,10 @@ typedef struct {
     uint16_t count_timer;
     uint32_t race_start_cs;
     uint32_t race_time_cs;
+    uint32_t lap_start_cs;  /* race time when the current lap began */
+    uint32_t best_lap_cs;   /* 0 = no lap completed yet */
+    uint8_t  menu_sel;      /* selected option of the result / pause menus */
+    uint8_t  result_order[MAX_RIVALS + 1];   /* ids by place (RESULT_PLAYER = you) */
     uint8_t  hit_cooldown;
     uint8_t  bubble_id;
     uint16_t bubble_timer;

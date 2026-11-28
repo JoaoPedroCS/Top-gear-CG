@@ -183,7 +183,72 @@ static void test_wall_stops_cross_collision(void) {
     CHECK(g.hit_cooldown == 0);
 }
 
+/* ===== 1.3 Resultado e melhor volta ===== */
+static void cross_lap(int lap_done) {
+    g.player_z = mul_small(TRACK_LEN, (uint32_t)lap_done) - 8; g.speed = 300; g.player_x = 0;
+    step(B_X, 0);
+}
+
+static void test_best_lap(void) {
+    boot(); start_green();
+    put_player(100, 0, 0);
+    uint32_t t0 = g.race_start_cs;
+    fake_cs = t0 + 5000; cross_lap(1);
+    uint32_t first = g.race_time_cs;
+    CHECK(g.best_lap_cs == first);
+    put_player(100, 0, 0);
+    fake_cs = t0 + 9000; cross_lap(2);
+    CHECK(g.best_lap_cs == g.race_time_cs - first && g.best_lap_cs < first);
+    uint32_t best = g.best_lap_cs;
+    put_player(100, 0, 0);
+    fake_cs = t0 + 20000; cross_lap(3);
+    CHECK(g.state == STATE_FINISH && g.best_lap_cs == best);
+}
+
+static void test_standings_with_estimates(void) {
+    boot(); g.total_laps = 1; g.num_rivals = 3; start_green();
+    put_player(3500, 0, 300);
+    for (int i = 0; i < 3; i++) { g.rivals[i].fuel = 1000; g.rivals[i].speed = 400; }
+    g.rivals[0].z = TRACK_LEN - 40;       /* cruza durante a corrida */
+    g.rivals[1].z = ZU(3000);             /* ainda não chegou: estimar */
+    g.rivals[2].z = ZU(2000);
+    for (int i = 0; i < 400 && g.state == STATE_RACE; i++) { g.player_x = 0; step(B_X, 0); }
+    CHECK(g.state == STATE_FINISH);
+    CHECK(g.finish_pos == 2);
+    CHECK(g.result_order[0] == 0 && g.result_order[1] == RESULT_PLAYER);
+    CHECK(g.result_order[2] == 1 && g.result_order[3] == 2);
+    CHECK(g.rivals[0].finish_cs > 0 && g.rivals[0].finish_cs < g.race_time_cs);
+    CHECK(g.rivals[1].finish_cs > g.race_time_cs);
+    CHECK(g.rivals[2].finish_cs > g.rivals[1].finish_cs);
+}
+
+static void finish_race(void) {
+    boot(); g.total_laps = 1; g.num_rivals = 2; g.sel_track = 2; start_green();
+    cross_lap(1);
+}
+
+static void test_result_menu(void) {
+    finish_race();
+    CHECK(g.state == STATE_FINISH && g.count_timer == FINISH_DELAY);
+    step(B_X, B_X);                                   /* ainda desacelerando */
+    CHECK(g.state == STATE_FINISH);
+    for (int i = 0; i < FINISH_DELAY; i++) step(0, 0);
+    CHECK(g.count_timer == 0 && g.menu_sel == RESULT_RESTART);
+    step(0, B_X);
+    CHECK(g.state == STATE_COUNT && g.total_laps == 1 && g.num_rivals == 2 && g.sel_track == 2);
+    CHECK(g.best_lap_cs == 0 && g.player_z == 0);
+    finish_race();
+    for (int i = 0; i < FINISH_DELAY; i++) step(0, 0);
+    step(0, B_DOWN);
+    CHECK(g.menu_sel == RESULT_MENU);
+    step(0, B_X);
+    CHECK(g.state == STATE_TITLE);
+}
+
 static void run_all(void) {
+    test_best_lap();
+    test_standings_with_estimates();
+    test_result_menu();
     test_pit_limiter_and_refuel();
     test_pit_full_tank_during_one_pass();
     test_pit_wall_blocks_from_both_sides();

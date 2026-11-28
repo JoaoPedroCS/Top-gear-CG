@@ -443,10 +443,52 @@ static void render_finish_overlay(uint32_t fb) {
     int32_t secs = (int32_t)(g.race_time_cs / 100u);
     draw_number(fb, secs, 149, 72, 3);
 
-    if ((g.frame & 31u) < 22u) {
-        static const Sprite s_start = SPR(LBL_START);
-        draw_sprite(fb, &s_start, 114, 106);
+}
+
+/* mm:ss would need a ':' glyph: times are shown as seconds, "SSS.T" */
+static void draw_time(uint32_t fb, uint32_t cs, int32_t x, int32_t y) {
+    uint32_t tenths = cs / 10u;
+    draw_number(fb, (int32_t)(tenths / 10u), x, y, 3);
+    draw_text(fb, ".", x + 3 * FONT_ADV, y);
+    draw_number(fb, (int32_t)(tenths % 10u), x + 4 * FONT_ADV, y, 1);
+}
+
+/* Vertical list of options with a marker on the selected one */
+static void draw_options(uint32_t fb, const char *const *names, int n, int sel,
+                         int32_t x, int32_t y) {
+    for (int i = 0; i < n; i++, y += 12) {
+        if (i == sel)
+            draw_solid(fb, BAR_RED_ADDR, BAR_RED_PALETTE_ADDR, x - 8, y + 2, 4, 5);
+        draw_text(fb, names[i], x, y);
     }
+}
+
+/* ===== Result table (full screen: no road to draw behind it) ===== */
+static void render_results(uint32_t fb) {
+    static const char *const OPTIONS[2] = { "RESTART", "MENU" };
+    set_backgound(fb, 0x02);
+    draw_text(fb, "RACE RESULTS", 118, 6);
+
+    int n = g.num_rivals + 1;
+    int32_t y = 20;
+    draw_panel(fb, 48, y - 3, 224, mul_small(18, (uint32_t)n) + 4);
+    for (int i = 0; i < n; i++, y += 18) {
+        uint32_t id = g.result_order[i];
+        bool you = (id == RESULT_PLAYER);
+        uint32_t car = you ? g.sel_car : g.rivals[id].car_id;
+        if (you)
+            draw_solid(fb, BAR_RED_ADDR, BAR_RED_PALETTE_ADDR, 52, y + 3, 4, 9);
+        draw_number(fb, i + 1, 62, y + 3, 1);
+        draw_sprite(fb, &CAR_SPR[car][POSE_FAR], 78, y);
+        draw_text(fb, you ? "YOU" : CAR_NAMES[car], 112, y + 3);
+        draw_time(fb, you ? g.race_time_cs : g.rivals[id].finish_cs, 226, y + 3);
+    }
+
+    draw_text(fb, "BEST LAP", 98, 134);
+    draw_time(fb, g.best_lap_cs, 188, 134);
+    draw_options(fb, OPTIONS, 2, g.menu_sel, 136, 152);
+
+    render_fps(fb, 294, 4);
 }
 
 /* ===== Main pseudo-3D race renderer ===== */
@@ -846,6 +888,8 @@ void render_frame(uint32_t fb) {
 
     if (g.state == STATE_TITLE) {
         render_title(fb);
+    } else if (g.state == STATE_FINISH && g.count_timer == 0) {
+        render_results(fb);
     } else {
         render_race(fb);
     }
