@@ -103,10 +103,11 @@ void track_cursor_init(TrackCursor *tc, uint8_t track_id) {
     tc->idx = 0;
     tc->flat_lo = 0;
     tc->flat_len = 0;
-    tc->flat_val = 0;
+    tc->flat_curve = 0;
+    tc->flat_hill = 0;
 }
 
-int16_t track_cursor_curve(TrackCursor *tc, int32_t lap_z) {
+void track_cursor_sample(TrackCursor *tc, int32_t lap_z, int32_t *out_c, int32_t *out_h) {
     const TrackSegment *segs = tc->segs;
     int idx = tc->idx;
     if (lap_z < (int32_t)segs[idx].start) idx = 0;
@@ -116,15 +117,21 @@ int16_t track_cursor_curve(TrackCursor *tc, int32_t lap_z) {
 
     int32_t local = lap_z - (int32_t)segs[idx].start;
     int16_t cur_c = (int16_t)segs[idx].curve;
+    int16_t cur_h = (int16_t)segs[idx].hill;
     if (local < TRACK_BLEND_LEN) {
         int prev = (idx == 0) ? (TRACK_NUM_SEGS - 1) : (idx - 1);
         int16_t prev_c = (int16_t)segs[prev].curve;
-        return (int16_t)((prev_c << 4) + (mul_small(cur_c - prev_c, (uint32_t)local) >> 2));
+        int16_t prev_h = (int16_t)segs[prev].hill;
+        *out_c = (prev_c << 4) + (mul_small(cur_c - prev_c, (uint32_t)local) >> 2);
+        *out_h = (prev_h << 4) + (mul_small(cur_h - prev_h, (uint32_t)local) >> 2);
+        return;
     }
-    tc->flat_lo  = (int32_t)segs[idx].start + TRACK_BLEND_LEN;
-    tc->flat_len = (uint32_t)(segs[idx].len - TRACK_BLEND_LEN);
-    tc->flat_val = (int16_t)(cur_c << 4);
-    return tc->flat_val;
+    tc->flat_lo    = (int32_t)segs[idx].start + TRACK_BLEND_LEN;
+    tc->flat_len   = (uint32_t)(segs[idx].len - TRACK_BLEND_LEN);
+    tc->flat_curve = (int16_t)(cur_c << 4);
+    tc->flat_hill  = (int16_t)(cur_h << 4);
+    *out_c = tc->flat_curve;
+    *out_h = tc->flat_hill;
 }
 
 uint8_t track_sky_color(uint8_t track_id) {

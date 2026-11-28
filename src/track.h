@@ -28,16 +28,22 @@ typedef struct {
     int idx;
     int32_t  flat_lo;    /* lap_z range [flat_lo, flat_lo + flat_len) where ... */
     uint32_t flat_len;
-    int16_t  flat_val;   /* ... the curve is constant */
+    int16_t  flat_curve; /* ... curve and hill are constant */
+    int16_t  flat_hill;
 } TrackCursor;
 
-void    track_cursor_init(TrackCursor *tc, uint8_t track_id);
-int16_t track_cursor_curve(TrackCursor *tc, int32_t lap_z);
+void track_cursor_init(TrackCursor *tc, uint8_t track_id);
+void track_cursor_sample(TrackCursor *tc, int32_t lap_z, int32_t *out_c, int32_t *out_h);
 
 /* Inline fast path for the constant part of a segment (most road rows) */
-static inline int32_t track_cursor_curve_fast(TrackCursor *tc, int32_t lap_z) {
-    if ((uint32_t)(lap_z - tc->flat_lo) < tc->flat_len) return tc->flat_val;
-    return track_cursor_curve(tc, lap_z);
+static inline void track_cursor_sample_fast(TrackCursor *tc, int32_t lap_z,
+                                            int32_t *out_c, int32_t *out_h) {
+    if ((uint32_t)(lap_z - tc->flat_lo) < tc->flat_len) {
+        *out_c = tc->flat_curve;
+        *out_h = tc->flat_hill;
+        return;
+    }
+    track_cursor_sample(tc, lap_z, out_c, out_h);
 }
 
 uint8_t track_sky_color(uint8_t track_id);

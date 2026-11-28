@@ -7,8 +7,12 @@
 - **Fase 3 — Item 3.1 (Detalhes gravados na pista e névoa de profundidade): concluído:**
   - `scripts/gen_scaled.py`: `roadline_light.png` e `roadline_dark.png` com granulado no asfalto, marcas de pneu, faixas contínuas de borda, zebra 3D com sombra na grama e 5 faixas de névoa até o horizonte; `grass_fog.png` (`124×40`) para casar com a grama externa nas 5 faixas de névoa.
   - `src/render.c`: `draw_grass_band()` para grama clara em primeiro plano e grama com névoa nas faixas distantes (`r = 3..33`), faixa do horizonte com névoa máxima e bordas brancas contínuas nas linhas largas inferiores.
-- **Próximo passo:** aguardando confirmação do usuário para iniciar o **Item 3.2 (Morros reais com crista)** na trilha visual/CG.
-- **Orçamento:** **3.888 B** livres (~3,4 KiB descontada a margem de 500 B), **78 / 128** assets.
+- **Fase 3 — Item 3.2 (Morros reais com crista e efeito na velocidade): concluído:**
+  - `src/track.h` / `src/track.c`: `TrackCursor` unificado (`track_cursor_sample` / `track_cursor_sample_fast`) retornando curvatura e declive em um único passo.
+  - `src/render.c`: integração vertical do relevo por fatia (`ROW_Y`, `ROW_H`, `ROW_CLIP`) com oclusão de crista, preenchimento de vales e recorte de baixo para cima (`draw_sprite_clipped`) para rivais e props atrás da crista; interpolação a cada 2 linhas (`r = 18..98`) e fusão de laços mantendo 30 FPS.
+  - `src/physics.c` / `tests/test_cases.h`: subida reduz velocidade máxima e aceleração, descida aumenta (`test_hills_affect_speed`).
+- **Próximo passo:** aguardando confirmação do usuário para iniciar o **Item 3.3 (Itens visuais menores)** na trilha visual/CG (com atenção ao orçamento de RAM: **1.616 B** livres, ~1,1 KiB acima da margem de 500 B).
+- **Orçamento:** **1.616 B** livres (~1,1 KiB descontada a margem de 500 B), **78 / 128** assets.
 
 ## Forma de trabalho pedida
 - Executar por etapas e perguntar **antes de começar a próxima**.
@@ -18,16 +22,16 @@
 
 ## Última verificação (`scripts/check.py`, emulador do Studio)
 
-| Métrica | Fim da Fase 0 | Depois do Sprint 1 | Depois do 3.1 |
-|---|---|---|---|
-| RAM livre (de 28.672 B, contando o BSS) | 8.368 B | 4.512 B | **3.888 B** |
-| Assets no Studio (de 128) | 77 | 77 | **78** |
-| Pior quadro (de 33,3 ms) | 28,8 ms | 29,5 ms | **32,1 ms** (Itália) |
+| Métrica | Fim da Fase 0 | Depois do Sprint 1 | Depois do 3.1 | Depois do 3.2 |
+|---|---|---|---|---|
+| RAM livre (de 28.672 B, contando o BSS) | 8.368 B | 4.512 B | 3.888 B | **1.616 B** |
+| Assets no Studio (de 128) | 77 | 77 | 78 | **78** |
+| Pior quadro (de 33,3 ms) | 28,8 ms | 29,5 ms | 32,1 ms | **33,2 ms** (USA) |
 
 - 4 pistas, 3 voltas, **5 rivais**, com pit, pausa e tela de resultado (piloto automático): nenhum quadro abaixo de 30 FPS (`0.0%` quadros lentos, `30.4–30.5 FPS`).
 - Compilação e conversão de assets do Studio idênticas às do `dist/`.
 - SDK (`console.h`, `riscplay_audio.*`, `linker.ld`, `startup.S`) sem alterações.
-- `scripts/test_logic.py`: 147 verificações de lógica e o teste do áudio nativo, sem falhas.
+- `scripts/test_logic.py`: **149** verificações de lógica e o teste do áudio nativo, sem falhas.
 - `dist/topgear-linux`: recompilado sem avisos/erros.
 
 ## Git e ambiente

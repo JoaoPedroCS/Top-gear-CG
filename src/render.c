@@ -31,6 +31,9 @@ static uint16_t ROW_Z[MAX_ROWS + 1];
 static int16_t  ROW_CX[MAX_ROWS + 1];   /* road centre X */
 static int8_t   ROW_CV[MAX_ROWS + 1];   /* track curvature * 16 (-96..96) */
 static uint8_t  ROW_FL[MAX_ROWS + 1];   /* FL_* bits */
+static uint8_t  ROW_Y[MAX_ROWS + 1];    /* projected screen Y of slice r */
+static uint8_t  ROW_H[MAX_ROWS + 1];    /* visible height to draw (0 = occluded behind crest) */
+static uint8_t  ROW_CLIP[MAX_ROWS + 1]; /* crest occlusion ceiling Y for props/rivals at slice r */
 #define FL_STRIPE  1u                   /* dark stripe phase */
 #define FL_START   2u                   /* start/finish line */
 #define FL_PIT     4u                   /* pit lane beside the road */
@@ -207,6 +210,17 @@ static void draw_sprite(uint32_t fb, const Sprite *s, int32_t x, int32_t y) {
     ppu_set_pal(s->pal);
     ppu_load_buf(s->addr, s->n);
     render_sprite(NO_COLLISION, fb, s->w, s->h, x, y, 0, 0);
+}
+
+static void draw_sprite_clipped(uint32_t fb, const Sprite *s, int32_t x, int32_t y, int32_t clip_y) {
+    int32_t h = (int32_t)s->h;
+    if (y >= clip_y) return;
+    if (y + h > clip_y) h = clip_y - y;
+    if (h <= 0 || x >= 320 || y >= 180 || x + (int32_t)s->w <= 0 || y + h <= 0) return;
+    ppu_set_pal(s->pal);
+    uint32_t n = (h == (int32_t)s->h) ? (uint32_t)s->n : (uint32_t)mul_small((int32_t)s->w, (uint32_t)h);
+    ppu_load_buf(s->addr, n);
+    render_sprite(NO_COLLISION, fb, s->w, (uint32_t)h, x, y, 0, 0);
 }
 
 static void draw_solid(uint32_t fb, uint32_t addr, uint32_t pal,
@@ -541,48 +555,62 @@ static inline uint32_t fb_row_addr(uint32_t fb, int32_t y) {
 #define FOR_ROAD_ROWS(r) for (int32_t r = rbot; r >= ROW_MIN; r--)
 #define ROW_HALF_W(r)    ((r) + ((r) >> 3))                /* == r * 9 / 8 */
 
-static void draw_rival(uint32_t fb, const Rival *rv, int32_t cam_z, int32_t hy, int32_t rbot) {
+static void draw_rival(uint32_t fb, const Rival *rv, int32_t cam_z, int32_t rbot) {
     int32_t dz = (rv->z >> 4) - cam_z;
     if (dz <= 0 || dz > RIVAL_FAR) return;
     int32_t r = PROJ_K / dz;
     if (r < ROW_MIN || r > MAX_ROWS) return;
-    int32_t y = hy + r;
     int32_t rr = (r > rbot) ? rbot : r;
+    int32_t base_y = (r <= rbot) ? ((int32_t)ROW_Y[r] + 1) : (BASE_HORIZON + r + 1);
+    int32_t clip_y = (r <= rbot) ? (int32_t)ROW_CLIP[r] : 180;
     int32_t sx = r * 9;                                   /* px per 1024 world units */
     int32_t x = ROW_CX[rr] + (((int32_t)rv->x * sx) >> 10);
     const Sprite *rs = pick_tier(CAR_TIER[rv->car_id], CAR_TIER_W, NUM_CAR_TIERS, (CAR_WORLD_W * sx) >> 10);
-    if (y - (int32_t)rs->h >= 180) return;
-    draw_sprite(fb, rs, x - ((int32_t)rs->w >> 1), y - (int32_t)rs->h + 1);
+    if (base_y - (int32_t)rs->h >= 180) return;
+    draw_sprite_clipped(fb, rs, x - ((int32_t)rs->w >> 1), base_y - (int32_t)rs->h, clip_y);
 }
 
-static void draw_grass_band(uint32_t fb, int32_t hy, int32_t r_hi, int32_t r_lo,
+static void draw_grass_band(uint32_t fb, int32_t r_hi, int32_t r_lo,
                             uint32_t phase, uint32_t gr_a, uint32_t gr_p, int32_t span_w) {
     if (r_hi < r_lo) return;
     int nb = 0;
+    uint8_t used_h = 0;
     int32_t r = r_hi;
     while (r >= r_lo) {
-        if ((ROW_FL[r] & FL_STRIPE) != phase) { r--; continue; }
-        int32_t bot = r;
+        if (ROW_H[r] == 0 || (ROW_FL[r] & FL_STRIPE) != phase) { r--; continue; }
+        int32_t bot_y = (int32_t)ROW_Y[r] + (int32_t)ROW_H[r];
+        int32_t top_y = (int32_t)ROW_Y[r];
         int32_t lmax = ROW_CX[r], rmin = ROW_CX[r];
         r--;
-        while (r >= r_lo && (ROW_FL[r] & FL_STRIPE) == phase &&
-               (bot - r) < GRASS_BLOCK_MAX) {
+        while (r >= r_lo) {
+            if (ROW_H[r] == 0) { r--; continue; }
+            if ((ROW_FL[r] & FL_STRIPE) != phase) break;
+            int32_t nt = (int32_t)ROW_Y[r];
+            if (bot_y - nt > GRASS_BLOCK_MAX) break;
+            top_y = nt;
             int32_t cx = ROW_CX[r];
             if (cx > lmax) lmax = cx;
             if (cx < rmin) rmin = cx;
             r--;
         }
-        G_Y[nb] = (uint8_t)(hy + r + 1);
-        G_H[nb] = (uint8_t)(bot - r);
-        G_L[nb] = (int16_t)(lmax - (int32_t)ROADLINE_LIGHT_WIDTH);
-        G_R[nb] = (int16_t)(rmin + (int32_t)ROADLINE_LIGHT_WIDTH);
-        nb++;
+        while (top_y < bot_y && nb < MAX_GRASS_BLOCKS) {
+            int32_t bh = bot_y - top_y;
+            if (bh > GRASS_BLOCK_MAX) bh = GRASS_BLOCK_MAX;
+            G_Y[nb] = (uint8_t)top_y;
+            G_H[nb] = (uint8_t)bh;
+            G_L[nb] = (int16_t)(lmax - (int32_t)ROADLINE_LIGHT_WIDTH);
+            G_R[nb] = (int16_t)(rmin + (int32_t)ROADLINE_LIGHT_WIDTH);
+            used_h |= (uint8_t)bh;
+            top_y += bh;
+            nb++;
+        }
     }
     if (!nb) return;
     ppu_set_pal(gr_p);
     int32_t rstart = 320 - span_w;
     int32_t rstop  = 1 - span_w;
     for (int32_t bh = 1; bh <= GRASS_BLOCK_MAX; bh <<= 1) {
+        if (!(used_h & bh)) continue;
         int loaded = 0;
         for (int k = 0; k < nb; k++) {
             int32_t h = G_H[k];
@@ -607,36 +635,51 @@ static void draw_grass_band(uint32_t fb, int32_t hy, int32_t r_hi, int32_t r_lo,
     }
 }
 
+static uint8_t calc_row_fl(int32_t lap_u) {
+    uint32_t fl = (uint32_t)(lap_u >> 5) & FL_STRIPE;
+    if (lap_u < 10)                                   fl |= FL_START;
+    if (lap_u >= PIT_START_U && lap_u <= PIT_END_U) {
+        int32_t ramp = lap_u - PIT_START_U;
+        if (PIT_END_U - lap_u < ramp) ramp = PIT_END_U - lap_u;
+        ramp = (ramp >> 4) + 1;                       /* lane tapers at the ends */
+        if (ramp > 4) ramp = 4;
+        fl |= FL_PIT | ((uint32_t)ramp << FL_PIT_SHIFT);
+        if (lap_u >= PIT_WALL_START_U && lap_u < PIT_WALL_END_U) fl |= FL_WALL;
+    }
+    if ((lap_u >> 2) & 1)                             fl |= FL_CHECK;
+    return (uint8_t)fl;
+}
+
 static void render_race(uint32_t fb) {
     if (!g_tables_ready) build_tables();
     set_backgound(fb, track_sky_color(g.sel_track));
 
-    int32_t hy = BASE_HORIZON + (g.hill_y_fp >> 4);
-    if (hy < 64) hy = 64;
-    if (hy > 90) hy = 90;
-    render_horizon(fb, hy);
-    render_hud_top(fb);
-
-    /* Camera sits behind the car so that g.player_z lands exactly on CAR_ROW_Y */
-    int32_t rbot  = 179 - hy;
-    int32_t car_r = CAR_ROW_Y - hy;
+    /* Camera sits behind the car so that g.player_z always lands on CAR_ROW_Y */
+    int32_t rbot  = 179 - BASE_HORIZON;
+    int32_t car_r = CAR_ROW_Y - BASE_HORIZON;
     int32_t player_z_u = g.player_z >> 4;
     int32_t cam_z = player_z_u - (int32_t)ROW_Z[car_r];
 
-    /* Thin band right under the horizon: matches the farthest fog band */
-    ppu_set_pal(GRASS_FOG_PALETTE_ADDR);
-    ppu_load_buf(GRASS_FOG_ADDR + 9u * 124u, 124u * ROW_MIN);
-    uint32_t hrow = fb_row_addr(fb, hy);
-    ppu_span(hrow, 124, ROW_MIN, 0,   hy, 0);
-    ppu_span(hrow, 124, ROW_MIN, 124, hy, 0);
-    ppu_span(hrow, 124, ROW_MIN, 196, hy, 0);
+    int16_t car_c_fp = 0, car_h_fp = 0;
+    track_sample_smooth(g.sel_track, player_z_u, &car_c_fp, &car_h_fp);
+    (void)car_c_fp;
+    int32_t y_sky = BASE_HORIZON + (((int32_t)(-car_h_fp) * PROJ_K) >> 15);
+    if (y_sky < 54)  y_sky = 54;
+    if (y_sky > 100) y_sky = 100;
+    render_horizon(fb, y_sky);
+    render_hud_top(fb);
 
     /*
-     * Bottom-to-top curve integration, one screen line per road line.
-     * Curvature is accumulated in world space and projected with X * r * 9 / 1024.
+     * Bottom-to-top curve & hill integration, one screen line per road slice.
+     * Curvature accumulates horizontally (X * r * 9 / 1024); elevation accumulates
+     * relative to the player's slope (yacc * r / 32768), with scanline crest occlusion.
      */
-    int32_t slope = 0, xacc = 0;
+    int32_t slope = 0, xacc = 0, yacc = 0;
+    int32_t clip_y = 180;
+    int32_t r_min_vis = rbot + 1;
+    int32_t fog5_bot  = 0;
     int32_t prev_z = (int32_t)ROW_Z[rbot];
+    int32_t prev_cx = 160, prev_y = 179;
     int32_t cam_lap = cam_z % TRACK_LEN_UNITS;          /* one modulo per frame */
     if (cam_lap < 0) cam_lap += TRACK_LEN_UNITS;
     TrackCursor tc;
@@ -646,42 +689,114 @@ static void render_race(uint32_t fb) {
     int32_t pstep = (int32_t)g.player_x * 9;
     int32_t pterm = pstep * rbot;
 
-    for (int32_t r = rbot; r >= ROW_MIN; r--, pterm -= pstep) {
+    for (int32_t r = rbot; r >= ROW_MIN; ) {
+        int32_t skip = (r < car_r && r >= 18);
+        if (skip) { r--; pterm -= pstep; }
+
         int32_t rz = (int32_t)ROW_Z[r];
         int32_t lap_u = cam_lap + rz;
         if (lap_u >= TRACK_LEN_UNITS) lap_u -= TRACK_LEN_UNITS;
-        int32_t c_fp = track_cursor_curve_fast(&tc, lap_u);
+        int32_t c_fp = 0, h_fp = 0;
+        track_cursor_sample_fast(&tc, lap_u, &c_fp, &h_fp);
 
         int32_t dz = rz - prev_z;
         prev_z = rz;
-        if (c_fp)  slope += mul_small(c_fp, (uint32_t)dz);
-        if (slope) xacc  += mul_small(slope >> 4, (uint32_t)dz);
+        int32_t dh = (r < car_r) ? (h_fp - (int32_t)car_h_fp) : 0;
+        if (dz) {
+            /* Fused dz multiply for both curve slope and vertical elevation */
+            if (c_fp || dh) {
+                int32_t ac = c_fp, ah = dh;
+                uint32_t b = (uint32_t)dz;
+                while (b) {
+                    if (b & 1u) { slope += ac; yacc += ah; }
+                    ac <<= 1;
+                    ah <<= 1;
+                    b >>= 1;
+                }
+            }
+            if (slope) xacc += mul_small(slope >> 4, (uint32_t)dz);
+        }
 
         int32_t cx = 160 - (pterm >> 10);
-        if (xacc) {
-            int32_t xw = xacc >> 9;
-            if (xw >  60000) xw =  60000;
-            if (xw < -60000) xw = -60000;
-            cx += mul_small((xw << 3) + xw, (uint32_t)r) >> 10;
+        int32_t y  = BASE_HORIZON + r;
+        if (xacc || (yacc && r < car_r)) {
+            /* Fused r multiply for both horizontal curve and vertical hill projection */
+            int32_t ax = 0, ay = (r < car_r) ? (yacc >> 6) : 0;
+            if (xacc) {
+                int32_t xw = xacc >> 9;
+                if (xw >  60000) xw =  60000;
+                if (xw < -60000) xw = -60000;
+                ax = (xw << 3) + xw;
+            }
+            int32_t rx = 0, ry = 0;
+            uint32_t b = (uint32_t)r;
+            while (b) {
+                if (b & 1u) { rx += ax; ry += ay; }
+                ax <<= 1;
+                ay <<= 1;
+                b >>= 1;
+            }
+            cx += rx >> 10;
+            y  += ry >> 9;
         }
         if (cx < -2000) cx = -2000;
         if (cx >  2000) cx =  2000;
 
-        uint32_t fl = (uint32_t)(lap_u >> 5) & FL_STRIPE;
-        if (lap_u < 10)                                   fl |= FL_START;
-        if (lap_u >= PIT_START_U && lap_u <= PIT_END_U) {
-            int32_t ramp = lap_u - PIT_START_U;
-            if (PIT_END_U - lap_u < ramp) ramp = PIT_END_U - lap_u;
-            ramp = (ramp >> 4) + 1;                       /* lane tapers at the ends */
-            if (ramp > 4) ramp = 4;
-            fl |= FL_PIT | ((uint32_t)ramp << FL_PIT_SHIFT);
-            if (lap_u >= PIT_WALL_START_U && lap_u < PIT_WALL_END_U) fl |= FL_WALL;
+        if (skip) {
+            int32_t rm = r + 1;
+            int32_t lap_m = cam_lap + (int32_t)ROW_Z[rm];
+            if (lap_m >= TRACK_LEN_UNITS) lap_m -= TRACK_LEN_UNITS;
+            int32_t ym = (prev_y + y) >> 1;
+            if (ym < 22)  ym = 22;
+            if (ym > 250) ym = 250;
+            ROW_CX[rm]   = (int16_t)((prev_cx + cx) >> 1);
+            ROW_CV[rm]   = (int8_t)c_fp;
+            ROW_FL[rm]   = calc_row_fl(lap_m);
+            ROW_Y[rm]    = (uint8_t)ym;
+            ROW_CLIP[rm] = (uint8_t)clip_y;
+            if (ym < clip_y) { ROW_H[rm] = (uint8_t)(clip_y - ym); r_min_vis = rm; clip_y = ym; }
+            else             { ROW_H[rm] = 0; }
         }
-        if ((lap_u >> 2) & 1)                             fl |= FL_CHECK;
 
-        ROW_CX[r] = (int16_t)cx;
-        ROW_CV[r] = (int8_t)c_fp;
-        ROW_FL[r] = (uint8_t)fl;
+        if (y < 22)  y = 22;
+        if (y > 250) y = 250;
+        ROW_CX[r]   = (int16_t)cx;
+        ROW_CV[r]   = (int8_t)c_fp;
+        ROW_FL[r]   = calc_row_fl(lap_u);
+        ROW_Y[r]    = (uint8_t)y;
+        ROW_CLIP[r] = (uint8_t)clip_y;
+        if (y < clip_y) {
+            ROW_H[r] = (uint8_t)(clip_y - y);
+            if (r <= 5 && clip_y > fog5_bot) fog5_bot = clip_y;
+            r_min_vis = r;
+            clip_y = y;
+        } else {
+            ROW_H[r] = 0;
+        }
+
+        prev_cx = cx;
+        prev_y  = y;
+        r--;
+        pterm -= pstep;
+    }
+
+    /* Fill between skyline and highest road slice, plus farthest fog band (r = 3..5) */
+    int32_t fill_top = (clip_y < y_sky) ? clip_y : y_sky;
+    int32_t fill_bot = (fog5_bot > clip_y) ? fog5_bot : clip_y;
+    if (fill_bot > fill_top) {
+        ppu_set_pal(GRASS_FOG_PALETTE_ADDR);
+        int32_t fy = fill_top;
+        int32_t rem = fill_bot - fill_top;
+        while (rem > 0) {
+            int32_t ch = (rem > 4) ? 4 : rem;
+            ppu_load_buf(GRASS_FOG_ADDR + 9u * 124u, (uint32_t)mul_small(124, (uint32_t)ch));
+            uint32_t frow = fb_row_addr(fb, fy);
+            ppu_span(frow, 124, (uint32_t)ch, 0,   fy, 0);
+            ppu_span(frow, 124, (uint32_t)ch, 124, fy, 0);
+            ppu_span(frow, 124, (uint32_t)ch, 196, fy, 0);
+            fy += ch;
+            rem -= ch;
+        }
     }
 
     /*
@@ -694,16 +809,17 @@ static void render_race(uint32_t fb) {
     for (uint32_t phase = 0; phase < 2; phase++) {
         uint32_t gr_a = phase ? GRASS_DARK_ADDR : GRASS_LIGHT_ADDR;
         uint32_t gr_p = phase ? GRASS_DARK_PALETTE_ADDR : GRASS_LIGHT_PALETTE_ADDR;
-        draw_grass_band(fb, hy, rbot, 34, phase, gr_a, gr_p, 127);
+        draw_grass_band(fb, rbot, 34, phase, gr_a, gr_p, 127);
     }
-    /* Distant fogged grass (r = 3..33), 5 bands matching roadline_*.png */
-    static const uint8_t FOG_LO[5] = { 24, 16, 10, 6, ROW_MIN };
-    static const uint8_t FOG_HI[5] = { 33, 23, 15, 9, 5 };
-    for (int b = 0; b < 5; b++) {
+    /* Distant fogged grass (r = 6..33), 4 bands matching roadline_*.png */
+    static const uint8_t FOG_LO[4] = { 24, 16, 10, 6 };
+    static const uint8_t FOG_HI[4] = { 33, 23, 15, 9 };
+    for (int b = 0; b < 4; b++) {
+        if (FOG_HI[b] < r_min_vis) break;
         for (uint32_t phase = 0; phase < 2; phase++) {
             uint32_t slot = (uint32_t)((b << 1) | (int)phase);
             uint32_t gr_a = GRASS_FOG_ADDR + (uint32_t)((slot << 7) - (slot << 2));
-            draw_grass_band(fb, hy, FOG_HI[b], FOG_LO[b], phase,
+            draw_grass_band(fb, FOG_HI[b], FOG_LO[b], phase,
                             gr_a, GRASS_FOG_PALETTE_ADDR, 124);
         }
     }
@@ -726,18 +842,21 @@ static void render_race(uint32_t fb) {
     for (uint32_t phase = 0; phase < 2; phase++) {
         uint32_t ln_a = phase ? ROADLINE_DARK_ADDR : ROADLINE_LIGHT_ADDR;
         ppu_set_pal(phase ? ROADLINE_DARK_PALETTE_ADDR : ROADLINE_LIGHT_PALETTE_ADDR);
-        for (int32_t r = wide_from - 1; r >= ROW_MIN; r--) {
-            if ((ROW_FL[r] & FL_STRIPE) != phase) continue;
+        for (int32_t r = wide_from - 1; r >= r_min_vis; r--) {
+            int32_t h = ROW_H[r];
+            if (!h || (ROW_FL[r] & FL_STRIPE) != phase) continue;
             int32_t cx = ROW_CX[r];
             if (cx <= -(int32_t)ROADLINE_LIGHT_WIDTH || cx >= 320 + (int32_t)ROADLINE_LIGHT_WIDTH) continue;
             int32_t hw = ROW_HALF_W(r);
-            int32_t y = hy + r;
+            int32_t y = ROW_Y[r];
             uint32_t row = fb_row_addr(fb, y);
             ppu_load_buf(ln_a + (uint32_t)((hw << 5) - hw), ROADLINE_LIGHT_WIDTH);
-            if (cx > 0)
-                ppu_span(row, ROADLINE_LIGHT_WIDTH, 1, cx - (int32_t)ROADLINE_LIGHT_WIDTH, y, 0);
-            if (cx < 320)
-                ppu_span(row, ROADLINE_LIGHT_WIDTH, 1, cx, y, 1);
+            for (int32_t dy = 0; dy < h; dy++, y++, row += 320u) {
+                if (cx > 0)
+                    ppu_span(row, ROADLINE_LIGHT_WIDTH, 1, cx - (int32_t)ROADLINE_LIGHT_WIDTH, y, 0);
+                if (cx < 320)
+                    ppu_span(row, ROADLINE_LIGHT_WIDTH, 1, cx, y, 1);
+            }
         }
     }
 
@@ -746,53 +865,95 @@ static void render_race(uint32_t fb) {
         uint32_t cb_a = phase ? CURB_RED_ADDR : CURB_WHITE_ADDR;
         uint32_t cb_p = phase ? CURB_RED_PALETTE_ADDR : CURB_WHITE_PALETTE_ADDR;
         for (int32_t r = rbot; r >= wide_from; r--) {
-            if ((ROW_FL[r] & FL_STRIPE) != phase) continue;
+            int32_t h = ROW_H[r];
+            if (!h || (ROW_FL[r] & FL_STRIPE) != phase) continue;
             int32_t cx = ROW_CX[r], hw = ROW_HALF_W(r), cw = (hw >> 3) + 1;
-            draw_solid(fb, cb_a, cb_p, cx - hw - cw, hy + r, cw, 1);
-            draw_solid(fb, cb_a, cb_p, cx + hw,      hy + r, cw, 1);
+            int32_t y0 = ROW_Y[r];
+            for (int32_t dy = 0; dy < h; ) {
+                int32_t ch = h - dy;
+                if (ch > 4) ch = 4;
+                draw_solid(fb, cb_a, cb_p, cx - hw - cw, y0 + dy, cw, ch);
+                draw_solid(fb, cb_a, cb_p, cx + hw,      y0 + dy, cw, ch);
+                dy += ch;
+            }
         }
     }
     for (uint32_t phase = 0; phase < 2; phase++) {
         uint32_t rd_a = phase ? ROAD_DARK_ADDR : ROAD_LIGHT_ADDR;
         uint32_t rd_p = phase ? ROAD_DARK_PALETTE_ADDR : ROAD_LIGHT_PALETTE_ADDR;
         FOR_ROAD_ROWS(r) {
+            int32_t h = ROW_H[r];
             uint32_t fl = ROW_FL[r];
-            if ((fl & FL_STRIPE) != phase) continue;
+            if (!h || (fl & FL_STRIPE) != phase || (r < wide_from && !(fl & FL_PIT))) continue;
             int32_t cx = ROW_CX[r], hw = ROW_HALF_W(r);
-            if (r >= wide_from)
-                draw_solid(fb, rd_a, rd_p, cx - hw, hy + r, hw << 1, 1);
-            /* Pit lane: asphalt continues over the right shoulder */
-            if (fl & FL_PIT) {
-                int32_t full = (hw >> 1) + (hw >> 4) + 4;     /* out to X ~ 200 */
-                int32_t from = cx + hw;
-                if (fl & FL_WALL) {          /* the right curb stays: it is the divider */
-                    int32_t cw = (hw >> 3) + 1;
-                    from += cw;
-                    full -= cw;
+            int32_t y0 = ROW_Y[r];
+            for (int32_t dy = 0; dy < h; ) {
+                int32_t ch = h - dy;
+                if (ch > 4) ch = 4;
+                if (r >= wide_from)
+                    draw_solid(fb, rd_a, rd_p, cx - hw, y0 + dy, hw << 1, ch);
+                /* Pit lane: asphalt continues over the right shoulder */
+                if (fl & FL_PIT) {
+                    int32_t full = (hw >> 1) + (hw >> 4) + 4;     /* out to X ~ 200 */
+                    int32_t from = cx + hw;
+                    if (fl & FL_WALL) {          /* the right curb stays: it is the divider */
+                        int32_t cw = (hw >> 3) + 1;
+                        from += cw;
+                        full -= cw;
+                    }
+                    draw_solid(fb, rd_a, rd_p, from, y0 + dy,
+                               mul_small(full, (fl >> FL_PIT_SHIFT) & 7u) >> 2, ch);
                 }
-                draw_solid(fb, rd_a, rd_p, from, hy + r,
-                           mul_small(full, (fl >> FL_PIT_SHIFT) & 7u) >> 2, 1);
+                dy += ch;
             }
         }
     }
+    ppu_set_pal(STRIPE_WHITE_PALETTE_ADDR);
     for (int32_t r = rbot; r >= wide_from; r--) {
+        int32_t h = ROW_H[r];
+        if (!h) continue;
         int32_t cx = ROW_CX[r], hw = ROW_HALF_W(r);
         int32_t ew = hw >> 5;
         if (ew < 1) ew = 1;
-        draw_solid(fb, STRIPE_WHITE_ADDR, STRIPE_WHITE_PALETTE_ADDR,
-                   cx - hw + ew, hy + r, ew, 1);
-        draw_solid(fb, STRIPE_WHITE_ADDR, STRIPE_WHITE_PALETTE_ADDR,
-                   cx + hw - (ew << 1), hy + r, ew, 1);
-        if (ROW_FL[r] & FL_STRIPE) continue;
-        int32_t sw = (hw >> 4) + 1;
-        draw_solid(fb, STRIPE_WHITE_ADDR, STRIPE_WHITE_PALETTE_ADDR,
-                   cx - (sw >> 1), hy + r, sw, 1);
+        int32_t y0 = ROW_Y[r];
+        int32_t lx = cx - hw + ew;
+        int32_t rx = cx + hw - (ew << 1);
+        if (h == 1 && lx >= 0 && rx + ew <= 320) {
+            ppu_load_buf(STRIPE_WHITE_ADDR, (uint32_t)ew);
+            uint32_t row = fb_row_addr(fb, y0);
+            ppu_span(row, (uint32_t)ew, 1, lx, y0, 0);
+            ppu_span(row, (uint32_t)ew, 1, rx, y0, 0);
+            if (!(ROW_FL[r] & FL_STRIPE)) {
+                int32_t sw = (hw >> 4) + 1;
+                int32_t sx = cx - (sw >> 1);
+                if (sx >= 0 && sx + sw <= 320) {
+                    ppu_load_buf(STRIPE_WHITE_ADDR, (uint32_t)sw);
+                    ppu_span(row, (uint32_t)sw, 1, sx, y0, 0);
+                } else {
+                    draw_solid(fb, STRIPE_WHITE_ADDR, STRIPE_WHITE_PALETTE_ADDR, sx, y0, sw, 1);
+                }
+            }
+        } else {
+            for (int32_t dy = 0; dy < h; ) {
+                int32_t ch = h - dy;
+                if (ch > 4) ch = 4;
+                draw_solid(fb, STRIPE_WHITE_ADDR, STRIPE_WHITE_PALETTE_ADDR, lx, y0 + dy, ew, ch);
+                draw_solid(fb, STRIPE_WHITE_ADDR, STRIPE_WHITE_PALETTE_ADDR, rx, y0 + dy, ew, ch);
+                if (!(ROW_FL[r] & FL_STRIPE)) {
+                    int32_t sw = (hw >> 4) + 1;
+                    draw_solid(fb, STRIPE_WHITE_ADDR, STRIPE_WHITE_PALETTE_ADDR,
+                               cx - (sw >> 1), y0 + dy, sw, ch);
+                }
+                dy += ch;
+            }
+        }
     }
 
     /* Start/finish checkered line, exactly at lap Z = 0 (lookup sprite, mirrored) */
     FOR_ROAD_ROWS(r) {
+        int32_t h = ROW_H[r];
         uint32_t fl = ROW_FL[r];
-        if (!(fl & FL_START)) continue;
+        if (!h || !(fl & FL_START)) continue;
         int32_t cx = ROW_CX[r];
         int32_t hw = ROW_HALF_W(r);
         if (cx + hw <= 0 || cx - hw >= 320 || cx < -400) continue;
@@ -801,14 +962,17 @@ static void render_race(uint32_t fb) {
         if (fl & FL_CHECK) idx += 56;
         ppu_set_pal(CHECKER_LINE_PALETTE_ADDR);
         ppu_load_buf(CHECKER_LINE_ADDR + (uint32_t)((idx << 5) - idx), CHECKER_LINE_WIDTH);
-        render_sprite(NO_COLLISION, fb, CHECKER_LINE_WIDTH, 1, cx - (int32_t)CHECKER_LINE_WIDTH, hy + r, 0, 0);
-        if (cx > -(int32_t)CHECKER_LINE_WIDTH)
-            render_sprite(NO_COLLISION, fb, CHECKER_LINE_WIDTH, 1, cx, hy + r, 1, 0);
+        int32_t y0 = ROW_Y[r];
+        for (int32_t dy = 0; dy < h; dy++) {
+            render_sprite(NO_COLLISION, fb, CHECKER_LINE_WIDTH, 1, cx - (int32_t)CHECKER_LINE_WIDTH, y0 + dy, 0, 0);
+            if (cx > -(int32_t)CHECKER_LINE_WIDTH)
+                render_sprite(NO_COLLISION, fb, CHECKER_LINE_WIDTH, 1, cx, y0 + dy, 1, 0);
+        }
     }
 
     /*
      * World-anchored roadside props every 64 units, back-to-front.
-     * Each prop is projected with its own exact Z (no snapping to bands).
+     * Each prop is projected with its own exact Z and clipped by the hill crest.
      */
     static const Sprite s_pit_w  = SPR(PIT_WALL);
     static const Sprite s_pit_l  = SPR(PIT_LANE);
@@ -823,7 +987,8 @@ static void render_race(uint32_t fb) {
         if (dz <= 0) continue;
         int32_t r = row_for_dz(dz);
         if (r < ROW_MIN || r > rbot) continue;
-        int32_t py = hy + r + 1;
+        int32_t py = (int32_t)ROW_Y[r] + 1;
+        int32_t pclip = (int32_t)ROW_CLIP[r];
         int32_t sx = r * 9;
         int32_t cx = ROW_CX[r];
         int32_t side = (PROP_SIDE_X * sx) >> 10;
@@ -835,7 +1000,7 @@ static void render_race(uint32_t fb) {
         const Sprite *rp = (loc_c < -32) ? pick_tier(SIGN_TIER, SIGN_TIER_W, NUM_SIGN_TIERS, (SIGN_WORLD_W * sx) >> 10)
                                          : pick_tier(TREE_TIER, TREE_TIER_W, NUM_TREE_TIERS, (TREE_WORLD_W * sx) >> 10);
 
-        draw_sprite(fb, lp, cx - side - ((int32_t)lp->w >> 1), py - (int32_t)lp->h);
+        draw_sprite_clipped(fb, lp, cx - side - ((int32_t)lp->w >> 1), py - (int32_t)lp->h, pclip);
 
         int32_t prop_lap_u = prop_z % TRACK_LEN_UNITS;
         if (prop_lap_u < 0) prop_lap_u += TRACK_LEN_UNITS;
@@ -843,10 +1008,10 @@ static void render_race(uint32_t fb) {
             if (r >= 40) {
                 const Sprite *pspr = (k & 1) ? &s_pit_w : &s_pit_l;
                 int32_t pit_x = ((PROP_SIDE_X + 74) * sx) >> 10;   /* beyond the lane */
-                draw_sprite(fb, pspr, cx + pit_x - ((int32_t)pspr->w >> 1), py - (int32_t)pspr->h);
+                draw_sprite_clipped(fb, pspr, cx + pit_x - ((int32_t)pspr->w >> 1), py - (int32_t)pspr->h, pclip);
             }
         } else {
-            draw_sprite(fb, rp, cx + side - ((int32_t)rp->w >> 1), py - (int32_t)rp->h);
+            draw_sprite_clipped(fb, rp, cx + side - ((int32_t)rp->w >> 1), py - (int32_t)rp->h, pclip);
         }
     }
 
@@ -864,7 +1029,7 @@ static void render_race(uint32_t fb) {
     for (int idx = 0; idx < num_rivals; idx++) {
         const Rival *rv = &g.rivals[order[idx]];
         if (rv->z <= g.player_z) { behind_from = idx; break; }
-        draw_rival(fb, rv, cam_z, hy, rbot);
+        draw_rival(fb, rv, cam_z, rbot);
     }
 
     /* Player car pose from smooth steer (-16..+16) */
@@ -903,7 +1068,7 @@ static void render_race(uint32_t fb) {
     }
 
     for (int idx = behind_from; idx < num_rivals; idx++) {
-        draw_rival(fb, &g.rivals[order[idx]], cam_z, hy, rbot);
+        draw_rival(fb, &g.rivals[order[idx]], cam_z, rbot);
     }
 
     /* Driver speech bubble */

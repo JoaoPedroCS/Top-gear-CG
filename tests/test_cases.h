@@ -286,7 +286,47 @@ static void test_pause_options(void) {
     CHECK(g.state == STATE_TITLE);                      /* sem pausa no menu */
 }
 
+/* ===== 3.2 Morros afetam a velocidade ===== */
+static void test_hills_affect_speed(void) {
+    /* Brazil z=410 is uphill (hill=-8), z=1370 is downhill (hill=+8); USA z=100 is flat (hill=0) */
+    boot(); g.sel_track = 1; start_green();
+    put_player(410, 0, 450);
+    for (int i = 0; i < 25; i++) { g.player_x = 0; step(B_X, 0); }
+    int16_t uphill_spd = g.speed;
+
+    boot(); g.sel_track = 0; start_green();
+    put_player(100, 0, 450);
+    for (int i = 0; i < 25; i++) { g.player_x = 0; step(B_X, 0); }
+    int16_t flat_spd = g.speed;
+
+    boot(); g.sel_track = 1; start_green();
+    put_player(1370, 0, 450);
+    for (int i = 0; i < 25; i++) { g.player_x = 0; step(B_X, 0); }
+    int16_t downhill_spd = g.speed;
+
+    CHECK(uphill_spd < flat_spd && flat_spd < downhill_spd);
+
+    /* Coasting without throttle: uphill decelerates faster than flat, downhill slower */
+    boot(); g.sel_track = 1; start_green();
+    put_player(410, 0, 300);
+    for (int i = 0; i < 25; i++) { g.player_x = 0; step(0, 0); }
+    int16_t uphill_coast = g.speed;
+
+    boot(); g.sel_track = 0; start_green();
+    put_player(100, 0, 300);
+    for (int i = 0; i < 25; i++) { g.player_x = 0; step(0, 0); }
+    int16_t flat_coast = g.speed;
+
+    boot(); g.sel_track = 1; start_green();
+    put_player(1370, 0, 300);
+    for (int i = 0; i < 25; i++) { g.player_x = 0; step(0, 0); }
+    int16_t downhill_coast = g.speed;
+
+    CHECK(uphill_coast < flat_coast && flat_coast < downhill_coast);
+}
+
 static void run_all(void) {
+    test_hills_affect_speed();
     test_pause_freezes_everything();
     test_pause_in_countdown();
     test_pause_options();

@@ -178,11 +178,11 @@ static void update_horizon_and_hill(int16_t cur_curve_fp) {
     while (g.horizon_fp < 0)               g.horizon_fp += HORIZON_WRAP_FP;
     while (g.horizon_fp >= HORIZON_WRAP_FP) g.horizon_fp -= HORIZON_WRAP_FP;
 
-    /* Look slightly ahead for hills so the horizon rises/dips smoothly */
+    /* Sample slope at the car's position so the horizon matches the pitch */
     int16_t ahead_c = 0, ahead_h = 0;
-    track_sample_smooth(g.sel_track, (g.player_z >> 4) + 120, &ahead_c, &ahead_h);
+    track_sample_smooth(g.sel_track, g.player_z >> 4, &ahead_c, &ahead_h);
     (void)ahead_c;
-    int16_t target_hill = ahead_h;
+    int16_t target_hill = (int16_t)(-ahead_h);
     if (target_hill < -(10 << 4)) target_hill = -(10 << 4);
     if (target_hill >  (12 << 4)) target_hill =  (12 << 4);
 
@@ -295,6 +295,10 @@ void game_update_race(uint32_t btn, uint32_t edge) {
         riscplay_audio_sfx_noise(1, 180, 11);
     }
 
+    /* Smooth track curvature & slope at player's exact Z */
+    int16_t cur_curve_fp = 0, cur_hill_fp = 0;
+    track_sample_smooth(g.sel_track, g.player_z >> 4, &cur_curve_fp, &cur_hill_fp);
+
     /* Max speed calculation */
     int16_t max_spd = spec->max_speed;
     if (g.manual_gear) {
@@ -305,6 +309,8 @@ void game_update_race(uint32_t btn, uint32_t edge) {
         g.nitro_timer--;
         max_spd += 120;
     }
+    /* Hills affect top speed: uphill (cur_hill_fp < 0) slows, downhill boosts */
+    max_spd += (int16_t)(cur_hill_fp >> 2);
     if (g.fuel <= 0) {
         max_spd = 110;
     }
@@ -312,17 +318,18 @@ void game_update_race(uint32_t btn, uint32_t edge) {
     /* Throttle & brake (accept both X and UP for comfortable keyboard play) */
     bool accel = (BTN_X(btn) || BTN_UP(btn));
     bool brake = (BTN_SQUARE(btn) || BTN_CIRCLE(btn) || BTN_DOWN(btn));
+    int16_t slope_acc = (int16_t)(cur_hill_fp >> 6);
 
     if (brake) {
         g.speed -= 15;
     } else if (accel) {
         int16_t boost = (g.nitro_timer > 0) ? 7 : 0;
         int16_t drag = (int16_t)(g.speed >> 6);
-        int16_t gain = (int16_t)(spec->accel + boost - drag);
+        int16_t gain = (int16_t)(spec->accel + boost + slope_acc - drag);
         if (gain < 1) gain = 1;
         g.speed += gain;
     } else {
-        g.speed -= 4;
+        g.speed += (int16_t)(-4 + slope_acc);
     }
 
     /* Offroad drag (beyond +-124 world units, unless inside pit lane) */
@@ -333,11 +340,6 @@ void game_update_race(uint32_t btn, uint32_t edge) {
 
     if (g.speed < 0) g.speed = 0;
     if (g.speed > max_spd) g.speed -= 6;
-
-    /* Smooth track curvature at player's exact Z */
-    int16_t cur_curve_fp = 0, cur_hill_fp = 0;
-    track_sample_smooth(g.sel_track, g.player_z >> 4, &cur_curve_fp, &cur_hill_fp);
-    (void)cur_hill_fp;
 
     int16_t prev_x = g.player_x;
 
