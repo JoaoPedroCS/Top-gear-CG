@@ -23,7 +23,8 @@ enum {
     STATE_TITLE  = 0,
     STATE_COUNT  = 1,
     STATE_RACE   = 2,
-    STATE_FINISH = 3
+    STATE_FINISH = 3,
+    STATE_PAUSE  = 4
 };
 
 /* Title menu rows (UP/DOWN selects, LEFT/RIGHT changes) */
@@ -33,6 +34,9 @@ enum { MENU_CAR = 0, MENU_TRACK, MENU_LAPS, MENU_RIVALS, MENU_GEAR, MENU_ROWS };
 enum { RESULT_RESTART = 0, RESULT_MENU };
 #define FINISH_DELAY      90            /* ticks coasting before the result table */
 #define RESULT_PLAYER     MAX_RIVALS    /* id of the player in result_order[] */
+
+/* Pause menu options (L2 pauses and resumes) */
+enum { PAUSE_CONTINUE = 0, PAUSE_RESTART, PAUSE_MENU, PAUSE_ROWS };
 
 /* ===== Core world & road constants ===== */
 #define BASE_HORIZON      76
@@ -161,6 +165,8 @@ typedef struct {
     uint32_t lap_start_cs;  /* race time when the current lap began */
     uint32_t best_lap_cs;   /* 0 = no lap completed yet */
     uint8_t  menu_sel;      /* selected option of the result / pause menus */
+    uint8_t  paused_from;   /* STATE_COUNT or STATE_RACE */
+    uint32_t pause_start_cs;
     uint8_t  result_order[MAX_RIVALS + 1];   /* ids by place (RESULT_PLAYER = you) */
     uint8_t  hit_cooldown;
     uint8_t  bubble_id;
@@ -179,6 +185,7 @@ void game_start_race(void);
 void game_update_title(uint32_t edge);
 void game_update_race(uint32_t btn, uint32_t edge);
 void game_update_finish(uint32_t edge);
+void game_update_pause(uint32_t edge);
 
 /* ===== Rendering & hardware PPU/controller (render.c) ===== */
 uint32_t hw_read_buttons(void);

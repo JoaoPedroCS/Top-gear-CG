@@ -18,6 +18,8 @@ int main(void) {
     game_init();
     g.sim_last = (hw_read_time_cs() * SIM_HZ_NUM) / SIM_HZ_DEN;
 
+    uint32_t audio_cs = 0, audio_last_cs = hw_read_time_cs();
+
     for (;;) {
         uint32_t now_cs = hw_read_time_cs();
         uint32_t btn  = hw_read_buttons();
@@ -39,11 +41,16 @@ int main(void) {
                 game_update_race(btn, edge);
             } else if (g.state == STATE_FINISH) {
                 game_update_finish(edge);
+            } else if (g.state == STATE_PAUSE) {
+                game_update_pause(edge);
             }
             g.tick++;
         }
 
-        riscplay_audio_update_time(now_cs * 10u);
+        /* The music clock stands still while paused (the SDK has no pause) */
+        if (g.state != STATE_PAUSE) audio_cs += now_cs - audio_last_cs;
+        audio_last_cs = now_cs;
+        riscplay_audio_update_time(audio_cs * 10u);
 
         uint32_t fb = render_fb_addr(g.frame);
         render_frame(fb);

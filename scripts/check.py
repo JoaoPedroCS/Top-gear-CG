@@ -190,6 +190,7 @@ def make_scenes() -> list[dict]:
         race("pit_italia", 3, 3150, x=140, car=3, rivals=((-30, -64, 0), (140, 0, 2)),
              in_pit=1, fuel=200),
         race("pit_mureta", 1, 3215, x=60, rivals=((150, 170, 0), (60, 0, 2))),
+        race("pausa", 0, 700, rivals=((90, 56, 1),), state=4, menu_sel=1),
         {"name": "chegada", "g": dict(state=3, frame=0, speed=0, steer=0, sel_track=2,
                                       sel_car=1, player_z=40 << 4, player_x=0, hill_y_fp=0,
                                       horizon_fp=0, gear=1, nitros=0, nitro_timer=0, fuel=500,

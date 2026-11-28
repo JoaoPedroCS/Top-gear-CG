@@ -35,6 +35,7 @@ static void step(uint32_t btn, uint32_t edge) {
     fake_cs += 3;
     if (g.state == STATE_TITLE) game_update_title(edge);
     else if (g.state == STATE_FINISH) game_update_finish(edge);
+    else if (g.state == STATE_PAUSE) game_update_pause(edge);
     else game_update_race(btn, edge);
     g.tick++;
 }

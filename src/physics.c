@@ -238,6 +238,16 @@ static void close_standings(void) {
 void game_update_race(uint32_t btn, uint32_t edge) {
     const CarSpec *spec = &CAR_SPECS[g.sel_car];
 
+    if (BTN_L2(edge)) {
+        g.paused_from = g.state;
+        g.state = STATE_PAUSE;
+        g.menu_sel = PAUSE_CONTINUE;
+        g.pause_start_cs = hw_read_time_cs();
+        riscplay_audio_sfx_stop();
+        riscplay_audio_all_off();   /* main.c also stops the music clock */
+        return;
+    }
+
     /* Starting lights countdown (3 - 2 - 1 - GO!) */
     if (g.state == STATE_COUNT) {
         if (g.count_timer > 0) {
@@ -538,6 +548,34 @@ void game_update_finish(uint32_t edge) {
     }
     if (BTN_X(edge)) {
         if (g.menu_sel == RESULT_RESTART) {
+            game_start_race();
+        } else {
+            g.state = STATE_TITLE;
+            riscplay_audio_stop();
+        }
+    }
+}
+
+static void resume_race(void) {
+    g.state = g.paused_from;
+    /* the race clock does not count the time spent paused */
+    g.race_start_cs += hw_read_time_cs() - g.pause_start_cs;
+}
+
+/* Nothing else is simulated here: the whole race stays frozen */
+void game_update_pause(uint32_t edge) {
+    if (BTN_L2(edge)) {
+        resume_race();
+        return;
+    }
+    if (BTN_UP(edge))
+        g.menu_sel = (uint8_t)(g.menu_sel ? g.menu_sel - 1 : PAUSE_ROWS - 1);
+    if (BTN_DOWN(edge))
+        g.menu_sel = (uint8_t)((g.menu_sel + 1 < PAUSE_ROWS) ? g.menu_sel + 1 : 0);
+    if (BTN_X(edge)) {
+        if (g.menu_sel == PAUSE_CONTINUE) {
+            resume_race();
+        } else if (g.menu_sel == PAUSE_RESTART) {
             game_start_race();
         } else {
             g.state = STATE_TITLE;

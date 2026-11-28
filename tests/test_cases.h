@@ -245,7 +245,51 @@ static void test_result_menu(void) {
     CHECK(g.state == STATE_TITLE);
 }
 
+/* ===== 1.4 Pausa ===== */
+static void test_pause_freezes_everything(void) {
+    boot(); start_green();
+    for (int i = 0; i < 40; i++) step(B_X, 0);
+    step(B_X | B_L2, B_L2);
+    CHECK(g.state == STATE_PAUSE && g.menu_sel == PAUSE_CONTINUE);
+    GameCtx before = g;
+    for (int i = 0; i < 300; i++) step(B_X | B_RIGHT, 0);
+    CHECK(g.player_z == before.player_z && g.speed == before.speed && g.fuel == before.fuel);
+    CHECK(memcmp(g.rivals, before.rivals, sizeof g.rivals) == 0);
+    CHECK(g.race_time_cs == before.race_time_cs && g.nitro_timer == before.nitro_timer);
+    step(0, B_X);                                       /* CONTINUE */
+    CHECK(g.state == STATE_RACE);
+    step(B_X, 0);
+    CHECK(g.race_time_cs <= before.race_time_cs + 9);   /* a pausa não conta */
+}
+
+static void test_pause_in_countdown(void) {
+    boot(); game_start_race();
+    for (int i = 0; i < 10; i++) step(0, 0);
+    uint16_t left = g.count_timer;
+    step(0, B_L2);
+    for (int i = 0; i < 200; i++) step(0, 0);
+    CHECK(g.state == STATE_PAUSE && g.count_timer == left);
+    step(0, B_L2);                                      /* L2 também continua */
+    CHECK(g.state == STATE_COUNT && g.count_timer == left);
+}
+
+static void test_pause_options(void) {
+    boot(); g.sel_track = 3; start_green();
+    for (int i = 0; i < 40; i++) step(B_X, 0);
+    step(0, B_L2); step(0, B_DOWN); step(0, B_X);       /* RESTART */
+    CHECK(g.state == STATE_COUNT && g.player_z == 0 && g.sel_track == 3);
+    step(0, B_L2); step(0, B_UP);
+    CHECK(g.menu_sel == PAUSE_MENU);
+    step(0, B_X);
+    CHECK(g.state == STATE_TITLE);
+    step(0, B_L2);
+    CHECK(g.state == STATE_TITLE);                      /* sem pausa no menu */
+}
+
 static void run_all(void) {
+    test_pause_freezes_everything();
+    test_pause_in_countdown();
+    test_pause_options();
     test_best_lap();
     test_standings_with_estimates();
     test_result_menu();

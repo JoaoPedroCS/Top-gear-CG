@@ -491,6 +491,14 @@ static void render_results(uint32_t fb) {
     render_fps(fb, 294, 4);
 }
 
+/* Pause menu over the frozen scene */
+static void render_pause_overlay(uint32_t fb) {
+    static const char *const OPTIONS[PAUSE_ROWS] = { "CONTINUE", "RESTART", "MENU" };
+    draw_panel(fb, 104, 40, 112, 60);
+    draw_text(fb, "PAUSE", 142, 46);
+    draw_options(fb, OPTIONS, PAUSE_ROWS, g.menu_sel, 134, 62);
+}
+
 /* ===== Main pseudo-3D race renderer ===== */
 
 /* Grass blocks of one shade. A block holds at least one line of its shade and
@@ -878,6 +886,8 @@ static void render_race(uint32_t fb) {
         render_countdown(fb);
     } else if (g.state == STATE_FINISH) {
         render_finish_overlay(fb);
+    } else if (g.state == STATE_PAUSE) {
+        render_pause_overlay(fb);
     }
 }
 
