@@ -16,7 +16,7 @@ const CarSpec CAR_SPECS[NUM_CARS] = {
 
 static const int16_t RIVAL_LANES[3] = { -64, 0, 64 };
 /* Cruise speed per rival (kept in a narrow band so 5 rivals stay catchable) */
-static const int16_t RIVAL_PACE[MAX_RIVALS] = { 440, 452, 464, 446, 458 };
+static const int16_t RIVAL_PACE[MAX_RIVALS] = { 444, 456, 468, 450, 462 };
 
 /* Safe w per sharpness for the red car: |curve * 16| * w = 110592 at the limit */
 static const int16_t CORNER_W[7] = { W_FREE, 6912, 3456, 2304, 1728, 1382, 1152 };
@@ -40,15 +40,18 @@ static __attribute__((noinline)) int32_t speed_w(int32_t speed) {
     return ((v) * (v));
 }
 
-static int32_t corner_limit(uint8_t car, int curve, int trim, int32_t dist, int decel) {
+static int32_t corner_limit(uint8_t car, int curve, int trim, int32_t dist, int decel,
+                            bool boost) {
     int sharp = (curve < 0) ? -curve : curve;
     if (sharp < 2) return W_FREE;
     int32_t w = drive_corner_w(car, sharp);
+    if (boost) w += w >> NITRO_GRIP_SHIFT;
     w -= ((w) * (trim)) >> 6;
     return w + (dist > 0 ? ((dist) * ((decel << 1))) : 0);
 }
 
-int32_t drive_allow_w(uint8_t car, uint8_t track, int32_t lap_u, int trim, int decel) {
+int32_t drive_allow_w(uint8_t car, uint8_t track, int32_t lap_u, int trim, int decel,
+                      int32_t nitro_reach) {
     /*
      * Start at the segment half a transition behind: the corner just left still
      * pulls until then. A corner is at full strength around the middle of its
@@ -64,12 +67,19 @@ int32_t drive_allow_w(uint8_t car, uint8_t track, int32_t lap_u, int trim, int d
 
     /* braking from nitro speed to the slowest corner takes under 400 units */
     while (start - from < LOOKAHEAD_U) {
-        int32_t w = corner_limit(car, segs[idx].curve, trim, start - from, decel);
+        int32_t w = corner_limit(car, segs[idx].curve, trim, start - from, decel,
+                                 start - from <= nitro_reach);
         if (w < allow) allow = w;
         start += SEG_LEN(segs[idx]);
         if (++idx == TRACK_NUM_SEGS) idx = 0;
     }
     return allow;
+}
+
+/* How far ahead the player's remaining nitro (minus a margin) will still be on */
+static __attribute__((noinline)) int32_t player_nitro_reach(void) {
+    int32_t left = (int32_t)g.nitro_timer - NITRO_MARGIN;
+    return (left > 0) ? ((left * (g.speed >> 3)) >> 3) : NO_NITRO;
 }
 
 /* HUD corner warning: which corner is coming and whether braking must start now */
@@ -79,7 +89,8 @@ static void update_warning(int32_t lap_u) {
     int idx = track_find_segment(segs, lap_u, &start);
     int32_t react = ((g.speed >> 4) * (3));            /* ~0.4 s of travel */
     bool brake_now = g.speed > 150 && speed_w(g.speed) >
-                     drive_allow_w(g.sel_car, g.sel_track, lap_u + react, 0, BRAKE_STEP);
+                     drive_allow_w(g.sel_car, g.sel_track, lap_u + react, 0, BRAKE_STEP,
+                                   player_nitro_reach());
 
     g.warn_level = 0;
     while (start - lap_u <= WARN_AHEAD_U) {
@@ -410,7 +421,8 @@ void game_update_race(uint32_t btn, uint32_t edge) {
        It never steers, and its braking does not cost cornering grip. */
     if (g.assist && !brake && !g.in_pit) {
         int32_t allow = drive_allow_w(g.sel_car, g.sel_track, from_u,
-                                      ASSIST_TRIM, ASSIST_PLAN_DECEL);
+                                      ASSIST_TRIM, ASSIST_PLAN_DECEL,
+                                      player_nitro_reach());
         if (speed_w(g.speed) > allow) {
             if (speed_w(before) > allow) {
                 g.speed = (int16_t)(before - (speed_w(before - 24) > allow ?
@@ -452,6 +464,7 @@ void game_update_race(uint32_t btn, uint32_t edge) {
     int32_t cmag = (cur_curve_fp < 0) ? -cur_curve_fp : cur_curve_fp;
     int32_t load = ((speed_w(g.speed)) * (cmag));
     load -= scale_adj(load >> 5, GRIP_LOAD_ADJ[g.sel_car]);
+    if (g.nitro_timer > 0) load -= load >> NITRO_GRIP_SHIFT;
     int32_t push = load >> 12;
 
     int32_t grip_push = brake ? BRAKE_GRIP_PUSH : GRIP_PUSH;
@@ -578,7 +591,7 @@ void game_update_race(uint32_t btn, uint32_t edge) {
             /* the corner limit follows the player's car, so the contest is
                equally close whichever car is chosen */
             int32_t allow = drive_allow_w(g.sel_car, g.sel_track, rlap_u,
-                                          RIVAL_TRIM - i, RIVAL_PLAN_DECEL);
+                                          RIVAL_TRIM - i, RIVAL_PLAN_DECEL, NO_NITRO);
             if (speed_w(rv->speed) > allow) {
                 rv->speed -= BRAKE_STEP;
             } else {

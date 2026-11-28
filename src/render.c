@@ -201,6 +201,26 @@ uint32_t render_fb_addr(uint32_t frame_idx) {
     return FB_ADDR[frame_idx & 1u];
 }
 
+/*
+ * Clears the framebuffer to the sky colour of a track (same PPU command as
+ * set_backgound() in console.h, which stays untouched). Passing the colour
+ * directly keeps the SDK's 248-byte nes_palette() table out of the program.
+ * The native Linux shim has no PPU, so it still goes through the NES index.
+ */
+#define MENU_SKY 2u     /* menus use the night blue of the Japan track */
+static void fill_sky(uint32_t fb, uint32_t track) {
+#ifdef __riscv
+    static const uint32_t SKY_RGB[NUM_TRACKS] = {     /* TRACK_SKY in track.c */
+        0xFF3CBCFCu, 0xFF0078F8u, 0xFF0000BCu, 0xFF6888FCu
+    };
+    uint32_t rs1 = UINT32_C(0x30000000) | (fb << 7);
+    uint32_t rs2 = SKY_RGB[track & 3u];
+    asm volatile (".insn r 0x2B, 0x0, 0x00, x0, %0, %1" : : "r"(rs1), "r"(rs2) : "memory");
+#else
+    set_backgound(fb, track_sky_color((uint8_t)track));
+#endif
+}
+
 static void ppu_set_pal(uint32_t pal_addr) {
     if (g_last_pal != pal_addr) {
         load_pallet_from_sdram(pal_addr);
@@ -353,7 +373,7 @@ static const char *const TRACK_NAMES[NUM_TRACKS] = { "EUA", "BRASIL", "JAP~AO", 
 
 /* ===== Title screen ===== */
 static void render_title(uint32_t fb) {
-    set_backgound(fb, 0x02);
+    fill_sky(fb, MENU_SKY);
 
     static const Sprite s_logo_l = SPR(LOGO_LEFT);
     static const Sprite s_logo_r = SPR(LOGO_RIGHT);
@@ -567,7 +587,7 @@ static void draw_options(uint32_t fb, const char *const *names, int n, int sel,
 /* ===== Result table (full screen: no road to draw behind it) ===== */
 static void render_results(uint32_t fb) {
     static const char *const OPTIONS[2] = { "REINICIAR", "MENU" };
-    set_backgound(fb, 0x02);
+    fill_sky(fb, MENU_SKY);
     draw_text(fb, "RESULTADO", 128, 6);
 
     int n = g.num_rivals + 1;
@@ -752,7 +772,7 @@ static inline const Sprite *sign_for_row(int32_t r) {
 
 static void render_race(uint32_t fb) {
     if (!g_tables_ready) build_tables();
-    set_backgound(fb, track_sky_color(g.sel_track));
+    fill_sky(fb, g.sel_track);
     select_country(g.sel_track);
 
     /* Camera sits behind the car so that g.player_z always lands on CAR_ROW_Y */

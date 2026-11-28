@@ -68,6 +68,7 @@ Abra o endereço completo exibido no terminal (com a chave após `#key=`) e impo
 - **Menu:** carro, pista, voltas (1–5), rivais (1–5) e assistência de freio (`FREIO AUTO/MANUAL`, em `AUTO` por padrão). `X` inicia. As marchas são sempre automáticas.
 - **Pilotagem:** cada curva tem um limite de aderência. Rápido demais, os pneus cantam e o carro **sai de frente**; aliviar ou frear recupera. Frear com força tira parte da aderência: freie na reta, solte e vire.
 - **Assistência de freio:** com ela ligada basta acelerar e virar; ela freia antes das curvas. Sem ela, quem freia tarde e leva mais velocidade na curva faz voltas mais rápidas.
+- **Nitro:** além da velocidade, dá cerca de 7% a mais de velocidade nas curvas enquanto está ativo. A assistência de freio e o aviso `FREIE!` contam com isso e deixam de contar um pouco antes de o nitro acabar.
 - **Aviso de curva:** no alto aparecem a seta e a intensidade (3 a 6); `FREIE!` piscando = freie agora. Na pista, três placas por fora antecedem cada curva.
 - **Cenários:** cada país tem chão, névoa, céu, árvores e marcos próprios (deserto e cactos, palmeiras e Cristo, noite com cerejeiras e Fuji, campos e ciprestes).
 - **Obstáculos:** árvores ficam longe do asfalto; bater tira cerca de 1/4 da velocidade. A grama é a punição principal.

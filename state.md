@@ -8,6 +8,12 @@
 - Sprites estranhos da via dos boxes (`pit_wall`, `pit_lane`) removidos.
 - Jogo todo em português (acentos em `draw_text`, `scripts/gen_labels.py`).
 
+## Nitro com aderência
+- `NITRO_GRIP_SHIFT 3` (~7% a mais em curva); `drive_allow_w(..., nitro_reach)` só conta o bônus nas curvas alcançadas com `NITRO_MARGIN` ticks sobrando. Rivais não usam.
+- Rivais ajustados: `RIVAL_PACE` 444–468, `RIVAL_TRIM 4`.
+- Pontos vivos saíram dos blocos de grama repetidos (formavam colunas).
+- `fill_sky()` no `render.c` dispensa o `nes_palette` do SDK: **228 B** de RAM livres; pior quadro 32,8 ms.
+
 ## IA mais competitiva
 - Rivais: ritmo 440–464 (antes 375–427), saída de curva `RIVAL_ACCEL 4` (antes 2), `RIVAL_TRIM 5`. Limite de curva e velocidade seguem o carro do jogador.
 - `test_rivals_are_competitive` (3 voltas, 3 rivais, com box e nitro, 16 combinações): rivais entre −4,1% e +1,4% do piloto assistido.

@@ -83,7 +83,7 @@ def blend_fog(c: tuple[int, int, int], t: float, fog) -> tuple[int, int, int]:
     )
 
 
-def tuft(base, theme, i: int, row: int):
+def tuft(base, theme, i: int, row: int, bright: bool = True):
     """Grão do chão: pontos esparsos (tufos, pedras, flores) sobre a cor base."""
     # discretos: o bloco de grama se repete a cada 4 linhas e pontos fortes
     # desenhariam colunas
@@ -93,7 +93,7 @@ def tuft(base, theme, i: int, row: int):
     h = hashed(i // 3, row, 5)
     if h % 13 == 0:
         return soft(theme["speck"][0 if (h >> 8) % 2 else 1], 0.45)
-    if hashed(i, row, 6) % 211 == 0:
+    if bright and hashed(i, row, 6) % 211 == 0:
         return soft(theme["speck"][2], 0.7)
     return base
 
@@ -168,12 +168,13 @@ def roadline(light: bool, theme) -> Image.Image:
 
 
 def grass(light: bool, theme) -> Image.Image:
-    """Chão do primeiro plano, fora das linhas de pista (127x4)."""
+    """Chão do primeiro plano, fora das linhas de pista (127x4). Sem pontos
+    vivos (pétalas, flores): o bloco se repete e eles viravam colunas."""
     base = theme["light"] if light else theme["dark"]
     im = Image.new("RGBA", (127, 4))
     for y in range(4):
         for x in range(127):
-            im.putpixel((x, y), tuft(base, theme, x, y + (0 if light else 9)) + (255,))
+            im.putpixel((x, y), tuft(base, theme, x, y + (0 if light else 9), bright=False) + (255,))
     return im
 
 

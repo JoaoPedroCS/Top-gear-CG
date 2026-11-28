@@ -106,18 +106,22 @@ enum { PIT_NONE = 0, PIT_ENTERING, PIT_REFUELING, PIT_EXITING };
 #define GRIP_PUSH         27    /* outward push at the limit (load >> 12) */
 #define GRIP_SQUEAL       23    /* tyres start to complain (~85 % of the limit) */
 #define GRIP_PUSH_MAX     72
+/* Nitro presses the car to the road: ~1/8 more cornering grip (~7 % faster) */
+#define NITRO_GRIP_SHIFT  3
+#define NITRO_MARGIN      15    /* assist stops counting on nitro this many ticks early */
 #define BRAKE_STEP        8     /* speed per tick with the brake pressed */
 #define BRAKE_GRIP_PUSH   20    /* braking hard costs ~25 % of the cornering grip */
 #define BRAKE_STEER_AUTH  26
 #define ASSIST_TRIM       4     /* assist aims at w * (64 - 4) / 64 = 97 % of safe speed */
 #define ASSIST_PLAN_DECEL 7     /* ... planning braking a little gentler than the maximum */
 #define ASSIST_BRAKE_STEP 6
-#define RIVAL_TRIM        5     /* rivals: later ones lose less speed in corners */
+#define RIVAL_TRIM        4     /* rivals: later ones lose less speed in corners */
 #define RIVAL_PLAN_DECEL  7
 #define RIVAL_ACCEL       4     /* speed per tick out of a corner */
 #define HIT_TICKS         28
 #define WARN_AHEAD_U      768   /* corner sign on the HUD from this far */
 #define LOOKAHEAD_U       512
+#define NO_NITRO          (-30000) /* drive_allow_w: no extra grip anywhere */
 #define W_FREE            30000 /* "no limit" */
 #define HORIZON_WRAP_PX   1008  /* 8 skyline tiles of 126 px */
 #define HORIZON_WRAP_FP   (HORIZON_WRAP_PX << 4)
@@ -230,9 +234,11 @@ void game_update_pause(uint32_t edge);
 int32_t drive_corner_w(uint8_t car, int sharp);
 /*
  * Highest w allowed at lap_u so that every corner ahead can still be reached at
- * its safe speed (lowered by trim/64 of w) braking `decel` per tick.
+ * its safe speed (lowered by trim/64 of w) braking `decel` per tick. Corners
+ * within nitro_reach units get the nitro grip (NO_NITRO = none).
  */
-int32_t drive_allow_w(uint8_t car, uint8_t track, int32_t lap_u, int trim, int decel);
+int32_t drive_allow_w(uint8_t car, uint8_t track, int32_t lap_u, int trim, int decel,
+                      int32_t nitro_reach);
 
 /* ===== Rendering & hardware PPU/controller (render.c) ===== */
 uint32_t hw_read_buttons(void);

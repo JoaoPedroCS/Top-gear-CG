@@ -110,7 +110,7 @@ static int bot_lap(int track, int car, int mode) {
         queue[ticks % BOT_DELAY] = steer;
         int brake = 0;
         if (mode == BOT_SKILLED) {                      /* limite real, freio forte */
-            int32_t allow = drive_allow_w((uint8_t)car, g.sel_track, lap_u + 12, 0, 8);
+            int32_t allow = drive_allow_w((uint8_t)car, g.sel_track, lap_u + 12, 0, 8, NO_NITRO);
             int w = (g.speed >> 3) * (g.speed >> 3);
             if (w > allow) brake = 1;
         }
@@ -353,6 +353,83 @@ static void test_rivals_are_competitive(void) {
     }
 }
 
+/* ===== Nitro: mais aderencia, e a assistencia sabe disso ===== */
+static void test_nitro_adds_grip(void) {
+    /* 5% acima do limite: sem nitro escorrega, com nitro segura */
+    int v = safe_speed(0, 4) * 105 / 100 + 4;
+    for (int boost = 0; boost <= 1; boost++) {
+        boot(); g.assist = 0; start_green();
+        int seg = find_corner(0, 4);
+        put_player(seg_start(0, seg) + TRACK_BLEND_LEN + 10, 0, v);
+        g.nitro_timer = boost ? 100 : 0;
+        g.speed = (int16_t)v; g.player_x = 0;
+        step(0, 0);
+        CHECK(g.sliding == !boost);
+    }
+}
+
+/* velocidade media da assistencia numa curva longa de intensidade 4 */
+static int assisted_corner_speed(int nitro_ticks) {
+    boot(); start_green();
+    int seg = find_corner(0, 4);
+    put_player(seg_start(0, seg) + TRACK_BLEND_LEN, 0, safe_speed(0, 4) - 10);
+    int sum = 0;
+    for (int i = 0; i < 40; i++) {
+        g.player_x = 0;
+        if (nitro_ticks) g.nitro_timer = (uint16_t)nitro_ticks;
+        step(B_X, 0);
+        if (i >= 20) sum += g.speed;
+    }
+    return sum / 20;
+}
+
+static void test_assist_uses_nitro_grip(void) {
+    int plain = assisted_corner_speed(0);
+    CHECK(assisted_corner_speed(100) * 100 >= plain * 104);     /* mais rapida */
+    /* nitro no fim: nao conta com uma aderencia que vai sumir */
+    CHECK(assisted_corner_speed(8) <= plain + 4);
+}
+
+static void test_nitro_grip_in_lookahead(void) {
+    int seg = find_corner(0, 5), u = seg_start(0, seg) - 150;
+    int32_t none = drive_allow_w(0, 0, u, 0, 8, NO_NITRO);
+    CHECK(drive_allow_w(0, 0, u, 0, 8, 600) > none);    /* o nitro chega ate' a curva */
+    CHECK(drive_allow_w(0, 0, u, 0, 8, 60) == none);    /* acaba antes dela */
+}
+
+/* um disparo de nitro em varios pontos antes de cada curva forte: o nitro acaba
+   antes, no meio ou depois da curva, e a assistencia nunca deixa sair */
+static void test_assist_survives_nitro_running_out(void) {
+    for (int t = 0; t < NUM_TRACKS; t++) {
+        const TrackSegment *segs = track_segments((uint8_t)t);
+        for (int c = 0; c < NUM_CARS; c++)
+            for (int i = 1; i < TRACK_NUM_SEGS; i++) {
+                if (segs[i].curve < 5 && segs[i].curve > -5) continue;
+                for (int before = 40; before <= 1240; before += 80) {
+                    boot(); g.sel_track = (uint8_t)t; g.sel_car = (uint8_t)c;
+                    g.num_rivals = 1; start_green();
+                    int from = seg_start(t, i) - before;
+                    if (from < 0) continue;
+                    put_player(from, 0, 420);
+                    g.nitro_timer = 110;
+                    uint32_t queue[BOT_DELAY] = {0};
+                    int max_x = 0;
+                    for (int k = 0; k < 330; k++) {
+                        g.rivals[0].z = g.player_z + ZU(3000);
+                        int ahead = g.player_x + (g.lat_vel >> 2) * 5;
+                        uint32_t steer = ahead > 14 ? B_LEFT : ahead < -14 ? B_RIGHT : 0;
+                        uint32_t btn = queue[k % BOT_DELAY];
+                        queue[k % BOT_DELAY] = steer;
+                        step(btn | B_X, 0);
+                        if (g.player_x > max_x) max_x = g.player_x;
+                        if (-g.player_x > max_x) max_x = -g.player_x;
+                    }
+                    CHECK(max_x <= 124);
+                }
+            }
+    }
+}
+
 static void run_driving_tests(void) {
     test_safe_speeds_follow_design();
     test_grip_limit();
@@ -370,4 +447,8 @@ static void run_driving_tests(void) {
     test_drivers_on_every_track_and_car();
     test_assist_holds_with_nitro();
     test_rivals_are_competitive();
+    test_nitro_adds_grip();
+    test_assist_uses_nitro_grip();
+    test_nitro_grip_in_lookahead();
+    test_assist_survives_nitro_running_out();
 }
