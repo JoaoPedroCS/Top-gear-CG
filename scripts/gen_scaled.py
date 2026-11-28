@@ -15,7 +15,7 @@ SPR = ROOT / "assets" / "sprites"
 
 CAR_WIDTHS = (41, 28, 15, 11, 7)      # 48 (_s), 34 (_mid) e 20 (_far) já existem
 TREE_WIDTHS = (20, 10, 6)             # 26 (near) e 14 (far) já existem
-SIGN_WIDTHS = (17, 8)                 # 22 (near) e 12 (far) já existem
+SIGN_WIDTHS = (17, 12, 8)             # 22 (near) + 12 (far) + intermediários
 
 
 def scaled(src: Image.Image, w: int) -> Image.Image:
@@ -177,6 +177,74 @@ def checker() -> Image.Image:
     return im
 
 
+ARROW_ROWS = (
+    "......##......",
+    ".......###....",
+    "........###...",
+    ".###########..",
+    ".###########..",
+    "........###...",
+    ".......###....",
+    "......##......",
+)
+
+PIT_FACE = (
+    "..............",
+    ".###.###.###..",
+    ".#.#..#...#...",
+    ".###..#...#...",
+    ".#....#...#...",
+    ".#...###..#...",
+    "..............",
+    ".........#....",
+    "..#########...",
+    ".........#....",
+)
+
+
+def _sign_base(border2: tuple[int, int, int], fill: tuple[int, int, int]) -> Image.Image:
+    dark = (24, 24, 32, 255)
+    yellow = (248, 208, 32, 255)
+    pole = (160, 160, 176, 255)
+    im = Image.new("RGBA", (22, 26), (0, 0, 0, 0))
+    px = im.load()
+    for y in range(16):
+        for x in range(22):
+            if y in (0, 15) or x in (0, 21):
+                px[x, y] = dark
+            elif y in (1, 14) or x in (1, 20):
+                px[x, y] = yellow
+            elif y in (2, 3, 12, 13) or x in (2, 3, 18, 19):
+                px[x, y] = border2 + (255,)
+            else:
+                px[x, y] = fill + (255,)
+    for y in range(16, 26):
+        px[10, y] = dark
+        px[11, y] = pole
+        px[12, y] = dark
+    return im
+
+
+def make_curve_sign() -> Image.Image:
+    im = _sign_base((224, 32, 32), (248, 248, 248))
+    px = im.load()
+    for dy, row in enumerate(ARROW_ROWS):
+        for dx, ch in enumerate(row):
+            if ch == "#":
+                px[4 + dx, 4 + dy] = (24, 24, 32, 255)
+    return im
+
+
+def make_pit_sign() -> Image.Image:
+    im = _sign_base((24, 88, 208), (24, 88, 208))
+    px = im.load()
+    for dy, row in enumerate(PIT_FACE):
+        for dx, ch in enumerate(row):
+            if ch == "#":
+                px[4 + dx, 3 + dy] = (248, 248, 248, 255)
+    return im
+
+
 def main() -> None:
     made = []
     checker().save(SPR / "checker_line.png")
@@ -198,11 +266,18 @@ def main() -> None:
         name = f"tree_w{w}.png"
         scaled(tree, w).save(SPR / name)
         made.append(name)
-    sign = Image.open(SPR / "sign_near.png")
+    sign = make_curve_sign()
+    sign.save(SPR / "sign_near.png")
+    made.append("sign_near.png")
     for w in SIGN_WIDTHS:
-        name = f"sign_w{w}.png"
+        name = "sign_far.png" if w == 12 else f"sign_w{w}.png"
         scaled(sign, w).save(SPR / name)
         made.append(name)
+    pit = make_pit_sign()
+    pit.save(SPR / "sign_pit.png")
+    made.append("sign_pit.png")
+    scaled(pit, 12).save(SPR / "sign_pit_far.png")
+    made.append("sign_pit_far.png")
     print("\n".join(made))
 
 

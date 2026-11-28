@@ -325,7 +325,21 @@ static void test_hills_affect_speed(void) {
     CHECK(uphill_coast < flat_coast && flat_coast < downhill_coast);
 }
 
+/* ===== 3.3 Luz de freio ===== */
+static void test_brake_flag(void) {
+    boot(); start_green();
+    put_player(100, 0, 300);
+    step(B_DOWN, 0);
+    CHECK(g.braking == 1);
+    step(B_X, 0);
+    CHECK(g.braking == 0);
+    put_player(100, 0, 0);
+    step(B_DOWN, 0);
+    CHECK(g.braking == 0);      /* parado nao acende freio */
+}
+
 static void run_all(void) {
+    test_brake_flag();
     test_hills_affect_speed();
     test_pause_freezes_everything();
     test_pause_in_countdown();

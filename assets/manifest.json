@@ -78,6 +78,8 @@
     "atlas_car_blue_small.png",
     "font_a.png",
     "font_b.png",
-    "grass_fog.png"
+    "grass_fog.png",
+    "sign_pit.png",
+    "sign_pit_far.png"
   ]
 }

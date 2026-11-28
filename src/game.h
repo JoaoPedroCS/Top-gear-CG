@@ -172,6 +172,7 @@ typedef struct {
     uint8_t  bubble_id;
     uint16_t bubble_timer;
     uint8_t  in_pit;
+    uint8_t  braking;
 
     Rival    rivals[MAX_RIVALS];
 } GameCtx;

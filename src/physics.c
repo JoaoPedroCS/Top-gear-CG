@@ -88,6 +88,7 @@ void game_init(void) {
     g.fps = 0;
     g.fps_frames = 0;
     g.fps_last_cs = hw_read_time_cs();
+    g.braking = 0;
 }
 
 void game_start_race(void) {
@@ -114,6 +115,7 @@ void game_start_race(void) {
     g.hit_cooldown = 0;
     g.bubble_timer = 0;
     g.in_pit = 0;
+    g.braking = 0;
 
     uint8_t cid = 0;
     for (int i = 0; i < g.num_rivals; i++) {
@@ -318,6 +320,7 @@ void game_update_race(uint32_t btn, uint32_t edge) {
     /* Throttle & brake (accept both X and UP for comfortable keyboard play) */
     bool accel = (BTN_X(btn) || BTN_UP(btn));
     bool brake = (BTN_SQUARE(btn) || BTN_CIRCLE(btn) || BTN_DOWN(btn));
+    g.braking = (brake && g.speed > 0) ? 1 : 0;
     int16_t slope_acc = (int16_t)(cur_hill_fp >> 6);
 
     if (brake) {
@@ -526,6 +529,7 @@ void game_update_race(uint32_t btn, uint32_t edge) {
 }
 
 void game_update_finish(uint32_t edge) {
+    g.braking = 0;
     /* Coast smoothly to a stop after crossing the finish line */
     if (g.speed > 0) {
         g.speed -= 6;

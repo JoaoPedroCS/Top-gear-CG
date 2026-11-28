@@ -11,8 +11,13 @@
   - `src/track.h` / `src/track.c`: `TrackCursor` unificado (`track_cursor_sample` / `track_cursor_sample_fast`) retornando curvatura e declive em um único passo.
   - `src/render.c`: integração vertical do relevo por fatia (`ROW_Y`, `ROW_H`, `ROW_CLIP`) com oclusão de crista, preenchimento de vales e recorte de baixo para cima (`draw_sprite_clipped`) para rivais e props atrás da crista; interpolação a cada 2 linhas (`r = 18..98`) e fusão de laços mantendo 30 FPS.
   - `src/physics.c` / `tests/test_cases.h`: subida reduz velocidade máxima e aceleração, descida aumenta (`test_hills_affect_speed`).
-- **Próximo passo:** aguardando confirmação do usuário para iniciar o **Item 3.3 (Itens visuais menores)** na trilha visual/CG (com atenção ao orçamento de RAM: **1.616 B** livres, ~1,1 KiB acima da margem de 500 B).
-- **Orçamento:** **1.616 B** livres (~1,1 KiB descontada a margem de 500 B), **78 / 128** assets.
+- **Fase 3 — Item 3.3 (Itens visuais menores): concluído:**
+  - `scripts/gen_scaled.py` / `assets/manifest.json`: setas direcionais nas placas de curva (`sign_near.png` + tamanhos `w17`/`far`/`w8`), espelhadas por hardware (`flip_x`) nas curvas à esquerda, e placa de aviso de pit (`sign_pit.png` + `sign_pit_far.png`) antes de `PIT_START_U`.
+  - `src/game.h` / `src/physics.c` / `tests/test_cases.h`: campo `g.braking` (`test_brake_flag`) para acender as luzes de freio do jogador.
+  - `src/render.c`: luzes de freio (`BAR_RED`), tremor do carro por batida/grama/zebra, placas direcionais/pit, remoção de divisões no `draw_rival`/`props` e caminho rápido `ppu_span` na via lateral do pit (baixando o pior quadro para **30,5 ms**).
+  - Não incluídos para preservar RAM e folga de 30 FPS: identidade de terreno por país (exigiria vários pares extras de `roadline_*.png`), pórtico de largada, céu em degradê e chuva.
+- **Próximo passo:** trilha visual/CG (Fase 3) concluída; aguardando o usuário escolher o próximo passo (ex.: liberar RAM antes da Fase 2 — realismo de pilotagem, testar na FPGA real, ou ajustes finos).
+- **Orçamento:** **904 B** livres (~400 B acima da margem de 500 B), **80 / 128** assets.
 
 ## Forma de trabalho pedida
 - Executar por etapas e perguntar **antes de começar a próxima**.
@@ -22,16 +27,16 @@
 
 ## Última verificação (`scripts/check.py`, emulador do Studio)
 
-| Métrica | Fim da Fase 0 | Depois do Sprint 1 | Depois do 3.1 | Depois do 3.2 |
-|---|---|---|---|---|
-| RAM livre (de 28.672 B, contando o BSS) | 8.368 B | 4.512 B | 3.888 B | **1.616 B** |
-| Assets no Studio (de 128) | 77 | 77 | 78 | **78** |
-| Pior quadro (de 33,3 ms) | 28,8 ms | 29,5 ms | 32,1 ms | **33,2 ms** (USA) |
+| Métrica | Fim da Fase 0 | Depois do Sprint 1 | Depois do 3.1 | Depois do 3.2 | Depois do 3.3 |
+|---|---|---|---|---|---|
+| RAM livre (de 28.672 B, contando o BSS) | 8.368 B | 4.512 B | 3.888 B | 1.616 B | **904 B** |
+| Assets no Studio (de 128) | 77 | 77 | 78 | 78 | **80** |
+| Pior quadro (de 33,3 ms) | 28,8 ms | 29,5 ms | 32,1 ms | 33,2 ms | **30,5 ms** (USA) |
 
 - 4 pistas, 3 voltas, **5 rivais**, com pit, pausa e tela de resultado (piloto automático): nenhum quadro abaixo de 30 FPS (`0.0%` quadros lentos, `30.4–30.5 FPS`).
 - Compilação e conversão de assets do Studio idênticas às do `dist/`.
 - SDK (`console.h`, `riscplay_audio.*`, `linker.ld`, `startup.S`) sem alterações.
-- `scripts/test_logic.py`: **149** verificações de lógica e o teste do áudio nativo, sem falhas.
+- `scripts/test_logic.py`: **152** verificações de lógica e o teste do áudio nativo, sem falhas.
 - `dist/topgear-linux`: recompilado sem avisos/erros.
 
 ## Git e ambiente

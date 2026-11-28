@@ -130,8 +130,6 @@ static const Sprite SIGN_TIER[NUM_SIGN_TIERS] = {
 
 /* Visible width of each tier (Sprite.w is the padded atlas width) */
 static const uint8_t CAR_TIER_W[NUM_CAR_TIERS]   = { 48, 41, 34, 28, 20, 15, 11, 7 };
-static const uint8_t TREE_TIER_W[NUM_TREE_TIERS] = { 26, 20, 14, 10, 6 };
-static const uint8_t SIGN_TIER_W[NUM_SIGN_TIERS] = { 22, 17, 12, 8 };
 
 /* Pick the widest tier that is not wider than the projected width (+1 px slack) */
 static const Sprite *pick_tier(const Sprite *tiers, const uint8_t *widths, int n, int32_t want_w) {
@@ -212,7 +210,8 @@ static void draw_sprite(uint32_t fb, const Sprite *s, int32_t x, int32_t y) {
     render_sprite(NO_COLLISION, fb, s->w, s->h, x, y, 0, 0);
 }
 
-static void draw_sprite_clipped(uint32_t fb, const Sprite *s, int32_t x, int32_t y, int32_t clip_y) {
+static void draw_sprite_clipped(uint32_t fb, const Sprite *s, int32_t x, int32_t y,
+                                int32_t clip_y, uint32_t flip_x) {
     int32_t h = (int32_t)s->h;
     if (y >= clip_y) return;
     if (y + h > clip_y) h = clip_y - y;
@@ -220,7 +219,7 @@ static void draw_sprite_clipped(uint32_t fb, const Sprite *s, int32_t x, int32_t
     ppu_set_pal(s->pal);
     uint32_t n = (h == (int32_t)s->h) ? (uint32_t)s->n : (uint32_t)mul_small((int32_t)s->w, (uint32_t)h);
     ppu_load_buf(s->addr, n);
-    render_sprite(NO_COLLISION, fb, s->w, (uint32_t)h, x, y, 0, 0);
+    render_sprite(NO_COLLISION, fb, s->w, (uint32_t)h, x, y, flip_x, 0);
 }
 
 static void draw_solid(uint32_t fb, uint32_t addr, uint32_t pal,
@@ -558,8 +557,9 @@ static inline uint32_t fb_row_addr(uint32_t fb, int32_t y) {
 static void draw_rival(uint32_t fb, const Rival *rv, int32_t cam_z, int32_t rbot) {
     int32_t dz = (rv->z >> 4) - cam_z;
     if (dz <= 0 || dz > RIVAL_FAR) return;
-    int32_t r = PROJ_K / dz;
-    if (r < ROW_MIN || r > MAX_ROWS) return;
+    if (dz < (int32_t)ROW_Z[MAX_ROWS]) return;
+    int32_t r = row_for_dz(dz);
+    if (r < ROW_MIN) return;
     int32_t rr = (r > rbot) ? rbot : r;
     int32_t base_y = (r <= rbot) ? ((int32_t)ROW_Y[r] + 1) : (BASE_HORIZON + r + 1);
     int32_t clip_y = (r <= rbot) ? (int32_t)ROW_CLIP[r] : 180;
@@ -567,7 +567,7 @@ static void draw_rival(uint32_t fb, const Rival *rv, int32_t cam_z, int32_t rbot
     int32_t x = ROW_CX[rr] + (((int32_t)rv->x * sx) >> 10);
     const Sprite *rs = pick_tier(CAR_TIER[rv->car_id], CAR_TIER_W, NUM_CAR_TIERS, (CAR_WORLD_W * sx) >> 10);
     if (base_y - (int32_t)rs->h >= 180) return;
-    draw_sprite_clipped(fb, rs, x - ((int32_t)rs->w >> 1), base_y - (int32_t)rs->h, clip_y);
+    draw_sprite_clipped(fb, rs, x - ((int32_t)rs->w >> 1), base_y - (int32_t)rs->h, clip_y, 0);
 }
 
 static void draw_grass_band(uint32_t fb, int32_t r_hi, int32_t r_lo,
@@ -648,6 +648,21 @@ static uint8_t calc_row_fl(int32_t lap_u) {
     }
     if ((lap_u >> 2) & 1)                             fl |= FL_CHECK;
     return (uint8_t)fl;
+}
+
+static inline const Sprite *tree_for_row(int32_t r) {
+    if (r >= 72) return &TREE_TIER[0];
+    if (r >= 55) return &TREE_TIER[1];
+    if (r >= 37) return &TREE_TIER[2];
+    if (r >= 26) return &TREE_TIER[3];
+    return &TREE_TIER[4];
+}
+
+static inline const Sprite *sign_for_row(int32_t r) {
+    if (r >= 71) return &SIGN_TIER[0];
+    if (r >= 54) return &SIGN_TIER[1];
+    if (r >= 37) return &SIGN_TIER[2];
+    return &SIGN_TIER[3];
 }
 
 static void render_race(uint32_t fb) {
@@ -831,13 +846,7 @@ static void render_race(uint32_t fb) {
      * Rows wider than the table (the few at the bottom) are collected and drawn
      * as solid spans, one material at a time (fewer palette loads).
      */
-    int32_t wide_from = rbot + 1;     /* rows >= wide_from do not fit the table */
-    while (wide_from > ROW_MIN) {
-        int32_t hw = ROW_HALF_W(wide_from - 1);
-        if (hw + (hw >> 3) + 1 <= (int32_t)ROADLINE_LIGHT_WIDTH &&
-            hw < (int32_t)ROADLINE_LIGHT_HEIGHT) break;
-        wide_from--;
-    }
+    const int32_t wide_from = 98;     /* rbot=103 is constant: rows >= 98 exceed roadline width */
 
     for (uint32_t phase = 0; phase < 2; phase++) {
         uint32_t ln_a = phase ? ROADLINE_DARK_ADDR : ROADLINE_LIGHT_ADDR;
@@ -881,30 +890,52 @@ static void render_race(uint32_t fb) {
     for (uint32_t phase = 0; phase < 2; phase++) {
         uint32_t rd_a = phase ? ROAD_DARK_ADDR : ROAD_LIGHT_ADDR;
         uint32_t rd_p = phase ? ROAD_DARK_PALETTE_ADDR : ROAD_LIGHT_PALETTE_ADDR;
-        FOR_ROAD_ROWS(r) {
+        ppu_set_pal(rd_p);
+        for (int32_t r = rbot; r >= r_min_vis; r--) {
             int32_t h = ROW_H[r];
             uint32_t fl = ROW_FL[r];
             if (!h || (fl & FL_STRIPE) != phase || (r < wide_from && !(fl & FL_PIT))) continue;
             int32_t cx = ROW_CX[r], hw = ROW_HALF_W(r);
             int32_t y0 = ROW_Y[r];
-            for (int32_t dy = 0; dy < h; ) {
-                int32_t ch = h - dy;
-                if (ch > 4) ch = 4;
-                if (r >= wide_from)
+            if (r >= wide_from) {
+                for (int32_t dy = 0; dy < h; ) {
+                    int32_t ch = h - dy;
+                    if (ch > 4) ch = 4;
                     draw_solid(fb, rd_a, rd_p, cx - hw, y0 + dy, hw << 1, ch);
-                /* Pit lane: asphalt continues over the right shoulder */
-                if (fl & FL_PIT) {
-                    int32_t full = (hw >> 1) + (hw >> 4) + 4;     /* out to X ~ 200 */
-                    int32_t from = cx + hw;
-                    if (fl & FL_WALL) {          /* the right curb stays: it is the divider */
-                        int32_t cw = (hw >> 3) + 1;
-                        from += cw;
-                        full -= cw;
-                    }
-                    draw_solid(fb, rd_a, rd_p, from, y0 + dy,
-                               mul_small(full, (fl >> FL_PIT_SHIFT) & 7u) >> 2, ch);
+                    dy += ch;
                 }
-                dy += ch;
+            }
+            /* Pit lane: asphalt continues over the right shoulder */
+            if (fl & FL_PIT) {
+                int32_t full = (hw >> 1) + (hw >> 4) + 4;     /* out to X ~ 200 */
+                int32_t from = cx + hw;
+                if (fl & FL_WALL) {          /* the right curb stays: it is the divider */
+                    int32_t cw = (hw >> 3) + 1;
+                    from += cw;
+                    full -= cw;
+                }
+                uint32_t ramp = (fl >> FL_PIT_SHIFT) & 7u;
+                int32_t pit_w = (ramp == 4u) ? full :
+                                (ramp == 2u) ? (full >> 1) :
+                                (ramp == 1u) ? (full >> 2) :
+                                               ((full + (full << 1)) >> 2);
+                if (h == 1) {
+                    if (from < 0) { pit_w += from; from = 0; }
+                    if (from + pit_w > 320) pit_w = 320 - from;
+                    if (pit_w > 0 && pit_w <= 127) {
+                        ppu_load_buf(rd_a, (uint32_t)pit_w);
+                        ppu_span(fb_row_addr(fb, y0), (uint32_t)pit_w, 1, from, y0, 0);
+                    } else if (pit_w > 0) {
+                        draw_solid(fb, rd_a, rd_p, from, y0, pit_w, 1);
+                    }
+                } else {
+                    for (int32_t dy = 0; dy < h; ) {
+                        int32_t ch = h - dy;
+                        if (ch > 4) ch = 4;
+                        draw_solid(fb, rd_a, rd_p, from, y0 + dy, pit_w, ch);
+                        dy += ch;
+                    }
+                }
             }
         }
     }
@@ -950,7 +981,7 @@ static void render_race(uint32_t fb) {
     }
 
     /* Start/finish checkered line, exactly at lap Z = 0 (lookup sprite, mirrored) */
-    FOR_ROAD_ROWS(r) {
+    for (int32_t r = rbot; r >= r_min_vis; r--) {
         int32_t h = ROW_H[r];
         uint32_t fl = ROW_FL[r];
         if (!h || !(fl & FL_START)) continue;
@@ -974,14 +1005,19 @@ static void render_race(uint32_t fb) {
      * World-anchored roadside props every 64 units, back-to-front.
      * Each prop is projected with its own exact Z and clipped by the hill crest.
      */
-    static const Sprite s_pit_w  = SPR(PIT_WALL);
-    static const Sprite s_pit_l  = SPR(PIT_LANE);
+    static const Sprite s_pit_w        = SPR(PIT_WALL);
+    static const Sprite s_pit_l        = SPR(PIT_LANE);
+    static const Sprite s_pit_sign     = SPR(SIGN_PIT);
+    static const Sprite s_pit_sign_far = SPR(SIGN_PIT_FAR);
 
     int32_t near_z = (int32_t)ROW_Z[rbot];
     int32_t first_k = (cam_z + near_z + 63) >> 6;
     int32_t last_k  = (cam_z + PROP_FAR) >> 6;
+    int32_t prop_lap_u = (last_k << 6) % TRACK_LEN_UNITS;
+    if (prop_lap_u < 0) prop_lap_u += TRACK_LEN_UNITS;
 
-    for (int32_t k = last_k; k >= first_k; k--) {
+    for (int32_t k = last_k; k >= first_k; k--, prop_lap_u -= 64) {
+        if (prop_lap_u < 0) prop_lap_u += TRACK_LEN_UNITS;
         int32_t prop_z = k << 6;
         int32_t dz = prop_z - cam_z;
         if (dz <= 0) continue;
@@ -989,29 +1025,30 @@ static void render_race(uint32_t fb) {
         if (r < ROW_MIN || r > rbot) continue;
         int32_t py = (int32_t)ROW_Y[r] + 1;
         int32_t pclip = (int32_t)ROW_CLIP[r];
-        int32_t sx = r * 9;
+        if (py - 36 >= pclip) continue;    /* tallest prop is 36 px: totally hidden behind crest */
         int32_t cx = ROW_CX[r];
-        int32_t side = (PROP_SIDE_X * sx) >> 10;
+        int32_t side = (r * (PROP_SIDE_X * 9)) >> 10;
         int32_t loc_c = ROW_CV[r];
 
-        /* Warning signs on the OUTSIDE of real curves, trees elsewhere */
-        const Sprite *lp = (loc_c >  32) ? pick_tier(SIGN_TIER, SIGN_TIER_W, NUM_SIGN_TIERS, (SIGN_WORLD_W * sx) >> 10)
-                                         : pick_tier(TREE_TIER, TREE_TIER_W, NUM_TREE_TIERS, (TREE_WORLD_W * sx) >> 10);
-        const Sprite *rp = (loc_c < -32) ? pick_tier(SIGN_TIER, SIGN_TIER_W, NUM_SIGN_TIERS, (SIGN_WORLD_W * sx) >> 10)
-                                         : pick_tier(TREE_TIER, TREE_TIER_W, NUM_TREE_TIERS, (TREE_WORLD_W * sx) >> 10);
+        /* Warning signs on the OUTSIDE of real curves (arrow mirrored on left curves), trees elsewhere */
+        const Sprite *lp = (loc_c > 32) ? sign_for_row(r) : tree_for_row(r);
 
-        draw_sprite_clipped(fb, lp, cx - side - ((int32_t)lp->w >> 1), py - (int32_t)lp->h, pclip);
+        draw_sprite_clipped(fb, lp, cx - side - ((int32_t)lp->w >> 1), py - (int32_t)lp->h, pclip, 0);
 
-        int32_t prop_lap_u = prop_z % TRACK_LEN_UNITS;
-        if (prop_lap_u < 0) prop_lap_u += TRACK_LEN_UNITS;
         if (track_is_pit_z(prop_lap_u)) {
             if (r >= 40) {
                 const Sprite *pspr = (k & 1) ? &s_pit_w : &s_pit_l;
-                int32_t pit_x = ((PROP_SIDE_X + 74) * sx) >> 10;   /* beyond the lane */
-                draw_sprite_clipped(fb, pspr, cx + pit_x - ((int32_t)pspr->w >> 1), py - (int32_t)pspr->h, pclip);
+                int32_t pit_x = (r * ((PROP_SIDE_X + 74) * 9)) >> 10;   /* beyond the lane */
+                draw_sprite_clipped(fb, pspr, cx + pit_x - ((int32_t)pspr->w >> 1), py - (int32_t)pspr->h, pclip, 0);
             }
+        } else if (prop_lap_u >= PIT_START_U - 256 && prop_lap_u < PIT_START_U) {
+            const Sprite *psign = (r >= 26) ? &s_pit_sign : &s_pit_sign_far;
+            draw_sprite_clipped(fb, psign, cx + side - ((int32_t)psign->w >> 1),
+                                py - (int32_t)psign->h, pclip, 0);
         } else {
-            draw_sprite_clipped(fb, rp, cx + side - ((int32_t)rp->w >> 1), py - (int32_t)rp->h, pclip);
+            uint32_t rflip = (loc_c < -32) ? 1u : 0u;
+            const Sprite *rp = rflip ? sign_for_row(r) : ((loc_c > 32) ? tree_for_row(r) : lp);
+            draw_sprite_clipped(fb, rp, cx + side - ((int32_t)rp->w >> 1), py - (int32_t)rp->h, pclip, rflip);
         }
     }
 
@@ -1039,15 +1076,30 @@ static void render_race(uint32_t fb) {
     else if (g.steer >= 10) pose = POSE_RIGHT_2;
     else if (g.steer >= 3)  pose = POSE_RIGHT_1;
 
-    const Sprite *ps = &CAR_SPR[g.sel_car][pose];
-    int32_t ps_cx = 160 + (g.steer >> 2);
-    int32_t ps_w  = CAR_POSE_W[g.sel_car][pose];
-    int32_t px = ps_cx - (ps_w >> 1);                   /* visible left edge */
-    int32_t py = CAR_ROW_Y + 1 - (int32_t)ps->h + ((g.speed > 80 && (g.frame & 3u) == 0) ? 1 : 0);
-
-    /* Tire smoke on hard cornering or offroad */
     bool drifting = (g.steer <= -11 || g.steer >= 11);
     bool offroad  = !g.in_pit && (g.player_x < -124 || g.player_x > 124);
+    bool on_curb  = !offroad && !g.in_pit && (g.player_x < -112 || g.player_x > 112);
+
+    int32_t shake_x = 0, shake_y = 0;
+    if (g.hit_cooldown > 16) {
+        shake_x = (g.frame & 1u) ? 2 : -2;
+        shake_y = (g.frame & 2u) ? 2 : 0;
+    } else if (offroad && g.speed > 80) {
+        shake_x = (g.frame & 1u) ? 1 : -1;
+        shake_y = (g.frame & 2u) ? 2 : 1;
+    } else if (on_curb && g.speed > 100) {
+        shake_y = (g.frame & 1u) ? 1 : 0;
+    } else if (g.speed > 80 && (g.frame & 3u) == 0) {
+        shake_y = 1;
+    }
+
+    const Sprite *ps = &CAR_SPR[g.sel_car][pose];
+    int32_t ps_cx = 160 + (g.steer >> 2) + shake_x;
+    int32_t ps_w  = CAR_POSE_W[g.sel_car][pose];
+    int32_t px = ps_cx - (ps_w >> 1);                   /* visible left edge */
+    int32_t py = CAR_ROW_Y + 1 - (int32_t)ps->h + shake_y;
+
+    /* Tire smoke on hard cornering or offroad */
     if ((offroad || drifting) && g.speed > 170) {
         static const Sprite s_smk1 = SPR(SMOKE_1);
         static const Sprite s_smk2 = SPR(SMOKE_2);
@@ -1057,6 +1109,13 @@ static void render_race(uint32_t fb) {
     }
 
     draw_sprite(fb, ps, ps_cx - ((int32_t)ps->w >> 1), py);
+
+    /* Glowing brake lights when braking */
+    if (g.braking) {
+        int32_t by = py + (int32_t)ps->h - 11;
+        draw_solid(fb, BAR_RED_ADDR, BAR_RED_PALETTE_ADDR, px + 5, by, 6, 3);
+        draw_solid(fb, BAR_RED_ADDR, BAR_RED_PALETTE_ADDR, px + ps_w - 11, by, 6, 3);
+    }
 
     /* Twin nitro exhaust flames */
     if (g.nitro_timer > 0) {
