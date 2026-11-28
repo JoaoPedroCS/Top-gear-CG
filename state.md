@@ -16,8 +16,17 @@
   - `src/game.h` / `src/physics.c` / `tests/test_cases.h`: campo `g.braking` (`test_brake_flag`) para acender as luzes de freio do jogador.
   - `src/render.c`: luzes de freio (`BAR_RED`), tremor do carro por batida/grama/zebra, placas direcionais/pit, remoção de divisões no `draw_rival`/`props` e caminho rápido `ppu_span` na via lateral do pit (baixando o pior quadro para **30,5 ms**).
   - Não incluídos para preservar RAM e folga de 30 FPS: identidade de terreno por país (exigiria vários pares extras de `roadline_*.png`), pórtico de largada, céu em degradê e chuva.
-- **Próximo passo:** trilha visual/CG (Fase 3) concluída; aguardando o usuário escolher o próximo passo (ex.: liberar RAM antes da Fase 2 — realismo de pilotagem, testar na FPGA real, ou ajustes finos).
-- **Orçamento:** **904 B** livres (~400 B acima da margem de 500 B), **80 / 128** assets.
+- **Limpeza de RAM (Etapa A, idêntica pixel a pixel): concluída** (`c6e539f`):
+  - `Sprite` compactado de 12 B para 8 B (`SP_ADDR`/`SP_PAL`), remoção de código morto (`g.hill_y_fp`, `track_is_start_line`), `ROW_CV` dobrado nos bits `FL_CURVE_R`/`FL_CURVE_L` de `ROW_FL` (com mureta como código 5 na rampa e `FL_CHECK_START` no bit 4 das linhas de largada), e helper compartilhado `fill_rows()`.
+  - Economia medida: **904 B → 1.808 B livres (+904 B)**, 0 pixel diferente em todas as 10 cenas.
+- **Fase 2 — Sensação de pilotagem arcade (Etapa B): concluída:**
+  - `2.1` (`e46064b`): inércia lateral suave (`g.lat_vel` em ponto fixo `<< 2`, filtro `>> 1`) e derrapagem leve (`g.sliding`) com fumaça e som nas curvas rápidas.
+  - `2.4` (`c37a6cf`): vácuo atrás dos rivais (`g.draft` `0..32`), somado à velocidade máxima.
+  - `2.6` (`bdd80e8`): superfícies — grama reduz esterço pela metade (exceto na rampa asfaltada do pit) e zebra acima de 300 vibra com leve atrito e som.
+  - `2.5` (`d4c1160`): colisão com árvores e placas (`|x| >= 140`, cada 64 unidades, ignorando a faixa/entrada do pit à direita).
+  - `2.7` (`6068c8d`): câmbio manual — barra de RPM pisca na faixa ideal de troca e troca no tempo certo dá `g.shift_boost` (+1 aceleração por ~1 s).
+- **Próximo passo:** aguardando escolha do usuário; próximos candidatos se liberar mais RAM: **2.2** (transferência de peso), **2.3** (personalidade da IA) e **1.5** (minimapa), ou teste real na FPGA / Linux.
+- **Orçamento:** **1.132 B** livres (~632 B acima da margem de 500 B), **80 / 128** assets.
 
 ## Forma de trabalho pedida
 - Executar por etapas e perguntar **antes de começar a próxima**.
@@ -27,16 +36,16 @@
 
 ## Última verificação (`scripts/check.py`, emulador do Studio)
 
-| Métrica | Fim da Fase 0 | Depois do Sprint 1 | Depois do 3.1 | Depois do 3.2 | Depois do 3.3 |
-|---|---|---|---|---|---|
-| RAM livre (de 28.672 B, contando o BSS) | 8.368 B | 4.512 B | 3.888 B | 1.616 B | **904 B** |
-| Assets no Studio (de 128) | 77 | 77 | 78 | 78 | **80** |
-| Pior quadro (de 33,3 ms) | 28,8 ms | 29,5 ms | 32,1 ms | 33,2 ms | **30,5 ms** (USA) |
+| Métrica | Depois do 3.3 | Após Etapa A (RAM) | Após Fase 2 (2.1/2.4/2.6/2.5/2.7) |
+|---|---|---|---|
+| RAM livre (de 28.672 B, contando o BSS) | 904 B | 1.808 B | **1.132 B** |
+| Assets no Studio (de 128) | 80 | 80 | **80** |
+| Pior quadro (de 33,3 ms) | 30,5 ms | 30,5 ms | **30,9 ms** (Brasil) |
 
-- 4 pistas, 3 voltas, **5 rivais**, com pit, pausa e tela de resultado (piloto automático): nenhum quadro abaixo de 30 FPS (`0.0%` quadros lentos, `30.4–30.5 FPS`).
+- 4 pistas, 3 voltas, **5 rivais**, com pit, pausa e tela de resultado (piloto automático): nenhum quadro abaixo de 30 FPS (`0.0%` quadros lentos, `30.3–30.4 FPS`). Obs.: após 2.5 o piloto automático às vezes sai da pista e bate em árvores/placas, levando ~400 quadros a mais em Brasil/Japão/Itália (comportamento esperado com colisões ativas; `check.py` segue passando com folga).
 - Compilação e conversão de assets do Studio idênticas às do `dist/`.
 - SDK (`console.h`, `riscplay_audio.*`, `linker.ld`, `startup.S`) sem alterações.
-- `scripts/test_logic.py`: **152** verificações de lógica e o teste do áudio nativo, sem falhas.
+- `scripts/test_logic.py`: **165** verificações de lógica e o teste do áudio nativo, sem falhas.
 - `dist/topgear-linux`: recompilado sem avisos/erros.
 
 ## Git e ambiente
