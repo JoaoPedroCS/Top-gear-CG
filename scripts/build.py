@@ -1,0 +1,432 @@
+#!/usr/bin/env python3
+"""Build Top Gear (Riscplay DRV32): convert PNG sprites, compile RV32I C sources,
+and emit dist/topgear.riscplay.json (Studio project) + dist/topgear.json.prog (FPGA/Player).
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import io
+import json
+import os
+import re
+import shutil
+import struct
+import subprocess
+import tempfile
+import uuid
+from pathlib import Path
+from PIL import Image
+
+import gen_atlas
+
+ROOT = Path(__file__).resolve().parent.parent
+SRC_DIR = ROOT / "src"
+ASSETS_DIR = ROOT / "assets"
+SPRITES_DIR = ASSETS_DIR / "sprites"
+DIST_DIR = ROOT / "dist"
+SDRAM_WORDS = 0x200000
+RAM_BASE = 0x80000000
+RAM_LIMIT = 0x7000          # code + rodata + data + bss (4 KiB reserved for the stack)
+LAST_SYMBOLS: dict[str, int] = {}
+
+
+def find_compiler(explicit: str | None = None) -> str:
+    home = Path.home()
+    candidates = [
+        explicit,
+        os.environ.get("CROSS_COMPILE"),
+        str(home / "Downloads/riscplay-studio/toolchain/bin/riscv-none-elf-"),
+        str(ROOT / "toolchain/bin/riscv-none-elf-"),
+        "riscv-none-elf-",
+        "riscv64-unknown-elf-",
+        "riscv32-unknown-elf-",
+    ]
+    ext = ".exe" if os.name == "nt" else ""
+    for prefix in candidates:
+        if prefix and shutil.which(prefix + "gcc" + ext):
+            return prefix
+    raise RuntimeError(
+        "RISC-V GCC não encontrado. Instale xPack riscv-none-elf-gcc ou passe --cross-prefix."
+    )
+
+
+def convert_sprites(manifest_path: Path):
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    base = int(manifest.get("base_addr", 0x100000))
+    sprite_names = manifest["sprites"]
+
+    writes = []
+    entries = []
+    images_meta = []
+    used = set()
+    cursor = base
+
+    for name in sprite_names:
+        path = SPRITES_DIR / name
+        raw = path.read_bytes()
+        key = re.sub(r"[^A-Za-z0-9_]", "_", name.rsplit(".", 1)[0]).upper()
+        if not key or key[0].isdigit():
+            key = "ASSET_" + key
+        if key in used:
+            raise ValueError("Duplicate asset name: " + key)
+        used.add(key)
+
+        im = Image.open(io.BytesIO(raw))
+        im.load()
+        if not (1 <= im.width <= 127 and 1 <= im.height <= 127):
+            raise ValueError(f"Sprite {name} is {im.width}x{im.height}; max is 127x127")
+
+        images_meta.append(
+            {
+                "name": name,
+                "data": base64.b64encode(raw).decode("ascii"),
+                "width": im.width,
+                "height": im.height,
+                "x": 0,
+                "y": 0,
+            }
+        )
+
+        rgba = im.convert("RGBA")
+        pix = list(rgba.getdata())
+        masked = [p[3] < 128 for p in pix]
+        visible = [p[:3] for p, m in zip(pix, masked) if not m]
+        unique = list(dict.fromkeys(visible))
+        limit = 255
+
+        if len(unique) <= limit:
+            colors = unique
+            idx_map = {c: i for i, c in enumerate(colors)}
+            pixel_ids = [limit if m else idx_map[p[:3]] for p, m in zip(pix, masked)]
+        else:
+            rgb = Image.new("RGB", im.size)
+            rgb.putdata([p[:3] for p in pix])
+            quant = rgb.quantize(
+                colors=limit, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE
+            )
+            qpal = quant.getpalette()
+            qids = list(quant.getdata())
+            active = sorted({idx for idx, m in zip(qids, masked) if not m})
+            remap = {v: i for i, v in enumerate(active)}
+            colors = [tuple(qpal[v * 3 : v * 3 + 3]) for v in active]
+            pixel_ids = [limit if m else remap[idx] for idx, m in zip(qids, masked)]
+
+        transparent_index = len(colors)
+        pixel_ids = [255 if m else v for v, m in zip(pixel_ids, masked)]
+        palette = colors + [(255, 0, 255)]
+        palette_words = [(r << 16) | (g << 8) | b for r, g, b in palette]
+        palette_words += [0] * (256 - len(palette))
+
+        pixel_words = []
+        for i in range(0, len(pixel_ids), 4):
+            a = pixel_ids[i : i + 4] + [0] * max(0, 4 - len(pixel_ids[i : i + 4]))
+            pixel_words.append((a[0] << 24) | (a[1] << 16) | (a[2] << 8) | a[3])
+
+        pal_addr = cursor
+        pix_addr = cursor + 256
+        if pix_addr + len(pixel_words) > SDRAM_WORDS:
+            raise ValueError("SDRAM capacity exceeded")
+
+        words = palette_words + pixel_words
+        writes.append((pal_addr, words))
+        entries.append(
+            {
+                "name": key,
+                "width": im.width,
+                "height": im.height,
+                "palette_addr": pal_addr,
+                "pixels_addr": pix_addr,
+                "colors": len(palette),
+                "transparent_index": transparent_index,
+                "transparent_pixel_index": 255,
+                "transparent_pixels": sum(masked),
+                "words": len(words),
+            }
+        )
+        cursor = pix_addr + len(pixel_words)
+
+    lines = [
+        "/* Generated by RiscPlay Asset Manager; SDRAM addresses are 32-bit words. */",
+        "#ifndef RISCPLAY_ASSETS_H",
+        "#define RISCPLAY_ASSETS_H",
+        "",
+    ]
+    for e in entries:
+        k = e["name"]
+        lines.extend(
+            [
+                f"#define {k}_ADDR 0x{e['pixels_addr']:X}u",
+                f"#define {k}_PALETTE_ADDR 0x{e['palette_addr']:X}u",
+                f"#define {k}_WIDTH {e['width']}u",
+                f"#define {k}_HEIGHT {e['height']}u",
+                f"#define {k}_COLORS {e['colors']}u",
+                f"#define {k}_TRANSPARENT_INDEX 255u",
+                f"#define {k}_TRANSPARENT_PALETTE_INDEX {e['transparent_index']}u",
+                "",
+            ]
+        )
+    lines.extend(["#endif", ""])
+    header = "\n".join(lines)
+
+    blocks = []
+    for e, (pal_addr, values) in zip(entries, writes):
+        address = format(pal_addr, "06X")
+        indices = [
+            (values[256 + (i // 4)] >> (24 - 8 * (i % 4))) & 255
+            for i in range(e["width"] * e["height"])
+        ]
+        pixels = [
+            indices[i : i + e["width"]] for i in range(0, len(indices), e["width"])
+        ]
+        palette = [
+            {"r": (v >> 16) & 255, "g": (v >> 8) & 255, "b": v & 255}
+            for v in values[:256]
+        ]
+        blocks.append(
+            {
+                "comp_uuid": str(
+                    uuid.uuid5(uuid.NAMESPACE_URL, "riscplay-studio/" + e["name"])
+                ),
+                "type": 1,
+                "addr": address,
+                "addr_mem": address,
+                "value": json.dumps(values, separators=(",", ":")),
+                "pixels": json.dumps(pixels, separators=(",", ":")),
+                "palette": json.dumps(palette, separators=(",", ":")),
+            }
+        )
+
+    return header, entries, blocks, images_meta
+
+
+def compile_firmware(prefix: str) -> bytes:
+    c_files = sorted(p.name for p in SRC_DIR.glob("*.c"))
+    with tempfile.TemporaryDirectory(prefix="topgear-build-") as tmp:
+        tmp_dir = Path(tmp)
+        for p in SRC_DIR.iterdir():
+            if p.is_file():
+                shutil.copy2(p, tmp_dir / p.name)
+        cmd = [
+            prefix + "gcc",
+            "-march=rv32i",
+            "-mabi=ilp32",
+            "-mno-relax",
+            "-Os",
+            "-std=gnu99",
+            "-ffreestanding",
+            "-fno-builtin",
+            "-fno-delete-null-pointer-checks",
+            "-fno-jump-tables",
+            "-fno-pic",
+            "-fno-pie",
+            "-fno-stack-protector",
+            "-msmall-data-limit=0",
+            "-ffunction-sections",
+            "-fdata-sections",
+            "-fno-unwind-tables",
+            "-fno-asynchronous-unwind-tables",
+            "-fno-tree-loop-distribute-patterns",
+            "-I.",
+            "-nostdlib",
+            "-nostartfiles",
+            "-static",
+            "-Wl,--no-relax,--gc-sections",
+            "-T",
+            "linker.ld",
+            "startup.S",
+            *c_files,
+            "-lgcc",
+            "-o",
+            "firmware.elf",
+        ]
+        res = subprocess.run(cmd, cwd=tmp_dir, capture_output=True, text=True)
+        if res.stdout:
+            print(res.stdout, end="")
+        if res.stderr:
+            print(res.stderr, end="")
+        if res.returncode != 0:
+            raise RuntimeError("Compilation failed")
+        subprocess.run(
+            [prefix + "objcopy", "-O", "binary", "firmware.elf", "firmware.bin"],
+            cwd=tmp_dir,
+            check=True,
+        )
+        code = (tmp_dir / "firmware.bin").read_bytes()
+        nm = subprocess.run(
+            [prefix + "nm", "firmware.elf"], cwd=tmp_dir, capture_output=True, text=True, check=True
+        ).stdout
+        LAST_SYMBOLS.clear()
+        for line in nm.splitlines():
+            parts = line.split()
+            if len(parts) == 3:
+                LAST_SYMBOLS[parts[2]] = int(parts[0], 16)
+        if len(code) > 0x7000:
+            raise RuntimeError(
+                f"Firmware too large ({len(code)} bytes > {0x7000} bytes limit)"
+            )
+        return code
+
+
+def build_standalone_html(package: list[dict], out_path: Path) -> bool:
+    studio_dist = Path.home() / "Downloads/riscplay-studio/dist"
+    required = ("core.js", "audio.js", "worker.js", "renderer.js")
+    if not all((studio_dist / f).is_file() for f in required):
+        return False
+
+    def plain(name: str) -> str:
+        txt = (studio_dist / name).read_text(encoding="utf-8")
+        txt = re.sub(r"^import .*?;\n", "", txt, flags=re.M)
+        return re.sub(r"^export ", "", txt, flags=re.M)
+
+    worker_src = plain("core.js") + "\n" + plain("audio.js") + "\n" + plain("worker.js")
+    renderer_src = plain("renderer.js")
+
+    player_js = r"""
+const el=id=>document.getElementById(id),renderer=new Screen(el('screen'));
+const workerURL=URL.createObjectURL(new Blob([WORKER_SOURCE],{type:'text/javascript'})),w=new Worker(workerURL);
+let pkg=TOPGEAR_PKG,gen=0,ready=false,busy=false,paused=false,keys=0,touch=0,next=0,context=null,sound=false,schedule=0,last=-1,sources=new Set();
+let fpsCount=0,fpsLast=performance.now(),realFps=0;
+function silence(){for(const s of sources){try{s.stop();}catch{}}sources.clear();schedule=0;}
+function load(){ready=false;busy=false;paused=false;keys=touch=0;last=-1;gen++;fpsCount=0;fpsLast=performance.now();silence();w.postMessage({type:'load',generation:gen,package:pkg});el('pause').textContent='Pausar';}
+w.onmessage=({data:d})=>{
+ if(d.generation!==undefined&&d.generation!==gen)return;
+ if(d.type==='ready'){ready=true;busy=false;last=-1;}
+ else if(d.type==='frame'){
+  busy=false;renderer.draw(d.pixels);
+  fpsCount++;const now=performance.now();
+  if(now-fpsLast>=500){realFps=Math.round(fpsCount*1000/(now-fpsLast));fpsCount=0;fpsLast=now;}
+  el('status').textContent=realFps+' FPS (host) · '+(d.stats.ms/1000).toFixed(2)+' s virtuais · '+d.stats.frames+' quadros · '+renderer.mode;
+  if(sound&&!paused&&context?.state==='running'&&d.audio.length){
+   if(schedule>context.currentTime+.35)silence();
+   const b=context.createBuffer(1,d.audio.length,48000);b.copyToChannel(d.audio,0);
+   const s=context.createBufferSource();s.buffer=b;s.connect(context.destination);
+   schedule=Math.max(schedule,context.currentTime+.035);s.start(schedule);schedule+=b.duration;sources.add(s);s.onended=()=>sources.delete(s);
+  }
+ }else if(d.type==='error'){ready=false;busy=false;el('status').textContent=d.message;silence();}
+ else if(d.type==='idle')busy=false;
+};
+function tick(t){
+ let mask=keys|touch;
+ try{for(const p of navigator.getGamepads?.()||[]){if(!p)continue;const map={0:14,1:13,2:15,3:12,4:10,5:11,6:8,7:9,12:4,13:6,14:7,15:5};for(const [n,b] of Object.entries(map))if(p.buttons[n]?.pressed)mask|=1<<b;if(p.axes[0]<-.35)mask|=128;if(p.axes[0]>.35)mask|=32;if(p.axes[1]<-.35)mask|=16;if(p.axes[1]>.35)mask|=64;}}catch{}
+ if(mask!==last){last=mask;w.postMessage({type:'buttons',mask});}
+ if(t>=next&&ready&&!busy&&!paused&&!document.hidden){busy=true;w.postMessage({type:'tick'});next=Math.max(next+1000/60,t-1000/60);}
+ if(t-next>100)next=t;requestAnimationFrame(tick);
+}
+const keymap={ArrowUp:4,KeyW:4,ArrowRight:5,ArrowDown:6,ArrowLeft:7,Space:14,KeyZ:14,Enter:14,KeyX:13,KeyA:15,KeyS:12,KeyQ:10,KeyE:11,ShiftLeft:8,ShiftRight:9};
+onkeydown=e=>{const b=keymap[e.code];if(b!==undefined){e.preventDefault();keys|=1<<b;}};
+onkeyup=e=>{const b=keymap[e.code];if(b!==undefined){e.preventDefault();keys&=~(1<<b);}};
+onblur=()=>{keys=touch=0;};
+for(const b of document.querySelectorAll('[data-bit]')){const bit=+b.dataset.bit;b.onpointerdown=e=>{e.preventDefault();b.setPointerCapture(e.pointerId);touch|=1<<bit;};b.onpointerup=b.onpointercancel=b.onlostpointercapture=()=>{touch&=~(1<<bit);};}
+el('restart').onclick=load;
+el('pause').onclick=()=>{paused=!paused;w.postMessage({type:'pause',paused});el('pause').textContent=paused?'Continuar':'Pausar';if(paused)silence();};
+el('sound').onclick=async()=>{try{context??=new(window.AudioContext||window.webkitAudioContext)({sampleRate:48000});await context.resume();sound=!sound;if(!sound)silence();el('sound').textContent=sound?'Silenciar':'Ativar som';}catch(e){el('status').textContent=e.message;}};
+el('full').onclick=()=>el('screen').requestFullscreen?.();
+document.addEventListener('visibilitychange',()=>{keys=touch=0;if(document.hidden)silence();});
+load();requestAnimationFrame(tick);
+"""
+
+    script = (
+        "const WORKER_SOURCE="
+        + json.dumps(worker_src)
+        + ";\nconst TOPGEAR_PKG="
+        + json.dumps(package, separators=(",", ":"))
+        + ";\n"
+        + renderer_src
+        + "\n"
+        + player_js
+    ).replace("</script", r"<\/script")
+
+    html = (
+        '<!doctype html><html lang="pt-BR"><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        "<title>Top Gear — Riscplay</title><style>"
+        "body{background:#0e1416;color:#e9efeb;font:14px system-ui;margin:0;padding:18px}"
+        "main{max-width:920px;margin:auto}h1{font-size:22px;margin:0 0 6px}"
+        "p{color:#9eb3ac;font-size:13px;margin:6px 0}"
+        "canvas{width:100%;aspect-ratio:16/9;image-rendering:pixelated;background:#050d0b;border:1px solid #3c5950;border-radius:8px;display:block}"
+        "button{background:#203830;color:#e4f5eb;border:1px solid #53806f;border-radius:6px;padding:8px 12px;font:inherit;cursor:pointer}"
+        "nav{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}"
+        ".pad{display:flex;gap:8px;justify-content:center;touch-action:none;margin:14px}"
+        ".pad button{width:48px}.pad button:active{background:#80e0bd;color:#101719}"
+        "#status{font:12px monospace;min-height:20px;color:#80e0bd}</style>"
+        "<main><h1>Top Gear — Riscplay (DRV32)</h1>"
+        "<p>Player standalone (sem servidor e sem GCC). Setas: dirigir/acelerar/frear · Espaço/Enter/Z: X · S/Shift Dir: Nitro · Q/E: Marchas (manual).</p>"
+        '<nav><button id="sound">Ativar som</button><button id="pause">Pausar</button><button id="restart">Reiniciar</button><button id="full">Tela cheia</button></nav>'
+        '<canvas id="screen" width="320" height="180" tabindex="0"></canvas>'
+        '<div class="pad"><button data-bit="7">←</button><button data-bit="4">↑</button><button data-bit="6">↓</button><button data-bit="5">→</button><button data-bit="14">×</button><button data-bit="12">N2O</button></div>'
+        '<p id="status">Iniciando…</p></main><script>'
+        + script
+        + "</script></html>"
+    )
+    out_path.write_text(html, encoding="utf-8")
+    return True
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cross-prefix", help="Prefix for RISC-V GCC (ends with '-')")
+    args = parser.parse_args()
+
+    prefix = find_compiler(args.cross_prefix)
+    print(f"[build] Compiler: {prefix}gcc")
+
+    gen_atlas.main()
+    header, entries, blocks, images_meta = convert_sprites(
+        ASSETS_DIR / "manifest.json"
+    )
+    (SRC_DIR / "generated_assets.h").write_text(header, encoding="utf-8")
+    print(f"[build] Converted {len(entries)} sprites -> src/generated_assets.h")
+
+    firmware = compile_firmware(prefix)
+    ram = LAST_SYMBOLS["_ebss"] - RAM_BASE
+    print(f"[build] Compiled RV32I firmware: {len(firmware)} bytes")
+    print(f"[build] RAM (code + data + bss): {ram} / {RAM_LIMIT} bytes, free {RAM_LIMIT - ram}")
+
+    fw_block = {
+        "comp_uuid": "7d020b92-9304-5b43-bdb7-633ec4a3c3f1",
+        "type": 0,
+        "addr": "20000000",
+        "addr_mem": "20000000",
+        "value": firmware.hex(),
+    }
+    package = [fw_block, *blocks]
+
+    project_files = {}
+    for p in sorted(SRC_DIR.iterdir()):
+        if p.is_file() and p.suffix in (".c", ".h"):
+            project_files[p.name] = p.read_text(encoding="utf-8")
+
+    studio_project = {
+        "format": "riscplay-studio",
+        "version": 1,
+        "id": "topgear",
+        "title": "Top Gear",
+        "dirty": False,
+        "files": project_files,
+        "package": package,
+        "baseAssets": [],
+        "images": images_meta,
+        "assetBlocks": blocks,
+        "assetEntries": entries,
+        "header": header,
+    }
+
+    DIST_DIR.mkdir(parents=True, exist_ok=True)
+    studio_out = DIST_DIR / "topgear.riscplay.json"
+    prog_out = DIST_DIR / "topgear.json.prog"
+    html_out = DIST_DIR / "topgear.html"
+
+    studio_out.write_text(
+        json.dumps(studio_project, separators=(",", ":")), encoding="utf-8"
+    )
+    prog_out.write_text(json.dumps(package, separators=(",", ":")), encoding="utf-8")
+
+    print(f"[build] Wrote {studio_out} ({studio_out.stat().st_size:,} bytes)")
+    print(f"[build] Wrote {prog_out} ({prog_out.stat().st_size:,} bytes)")
+    if build_standalone_html(package, html_out):
+        print(f"[build] Wrote {html_out} ({html_out.stat().st_size:,} bytes)")
+
+
+if __name__ == "__main__":
+    main()

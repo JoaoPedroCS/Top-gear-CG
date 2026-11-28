@@ -1,0 +1,384 @@
+#include "game.h"
+#include "track.h"
+#include "riscplay_audio.h"
+#include "music.h"
+
+GameCtx g;
+
+const CarSpec CAR_SPECS[NUM_CARS] = {
+    { 490,  9, 10, 4 }, /* Red    - Cannibal   (balanced fast) */
+    { 470, 11, 12, 4 }, /* White  - Sidewinder (quick accel & grip) */
+    { 515,  8,  9, 5 }, /* Purple - Razor      (top speed) */
+    { 465, 10, 11, 3 }  /* Blue   - Weasel     (fuel economy & grip) */
+};
+
+static const int16_t RIVAL_LANES[3] = { -64, 0, 64 };
+
+static void trigger_bubble(uint8_t id, uint16_t frames) {
+    g.bubble_id = id;
+    g.bubble_timer = frames;
+}
+
+void game_init(void) {
+    g.state = STATE_TITLE;
+    g.sel_car = 0;
+    g.sel_track = 0;
+    g.manual_gear = 0;
+    g.prev_btn = 0;
+    g.frame = 0;
+    g.tick = 0;
+    g.pend_edge = 0;
+    g.audio_rem = 0;
+    g.fps = 0;
+    g.fps_frames = 0;
+    g.fps_last_cs = hw_read_time_cs();
+}
+
+void game_start_race(void) {
+    g.state = STATE_COUNT;
+    g.count_timer = 90;
+    g.player_z = 0;
+    g.player_x = -48;
+    g.speed = 0;
+    g.steer = 0;
+    g.horizon_fp = 0;
+    g.hill_y_fp = 0;
+    g.gear = 1;
+    g.nitros = 3;
+    g.nitro_timer = 0;
+    g.fuel = 1000;
+    g.lap = 1;
+    g.pos = 4;
+    g.finish_pos = 4;
+    g.race_start_cs = 0;
+    g.race_time_cs = 0;
+    g.hit_cooldown = 0;
+    g.bubble_timer = 0;
+    g.in_pit = 0;
+
+    uint8_t cid = 0;
+    for (int i = 0; i < NUM_RIVALS; i++) {
+        if (cid == g.sel_car) cid = (uint8_t)((cid + 1) & 3);
+        g.rivals[i].car_id = cid;
+        cid = (uint8_t)((cid + 1) & 3);
+        /* Starting grid: rivals line up just ahead of the player's car */
+        g.rivals[i].z = (int32_t)(44 + i * 60) << 4;
+        g.rivals[i].x = (i & 1) ? -56 : 56;
+        g.rivals[i].target_x = g.rivals[i].x;
+        g.rivals[i].lane_timer = (uint8_t)(75 + i * 35);
+        g.rivals[i].speed = (int16_t)(330 + i * 34);
+    }
+
+    riscplay_audio_stop();
+    riscplay_audio_sfx_tone(440, 120, 11);
+}
+
+void game_update_title(uint32_t edge) {
+    if (BTN_LEFT(edge)) {
+        g.sel_car = (uint8_t)((g.sel_car + 3) & 3);
+        riscplay_audio_sfx_tone(520, 50, 9);
+    }
+    if (BTN_RIGHT(edge)) {
+        g.sel_car = (uint8_t)((g.sel_car + 1) & 3);
+        riscplay_audio_sfx_tone(580, 50, 9);
+    }
+    if (BTN_UP(edge)) {
+        g.sel_track = (uint8_t)((g.sel_track + 3) & 3);
+        riscplay_audio_sfx_tone(660, 50, 9);
+    }
+    if (BTN_DOWN(edge)) {
+        g.sel_track = (uint8_t)((g.sel_track + 1) & 3);
+        riscplay_audio_sfx_tone(620, 50, 9);
+    }
+    if (BTN_SQUARE(edge) || BTN_TRIANGLE(edge) || BTN_L1(edge) || BTN_R1(edge)) {
+        g.manual_gear ^= 1;
+        riscplay_audio_sfx_tone(780, 60, 9);
+    }
+    if (BTN_X(edge)) {
+        game_start_race();
+    }
+}
+
+static void update_horizon_and_hill(int16_t cur_curve_fp) {
+    /* Smooth parallax scroll: right curve (positive) scrolls background left (increases offset) */
+    int32_t scroll = (((int32_t)cur_curve_fp * (int32_t)(g.speed >> 4)) >> 4) + ((int32_t)g.steer >> 1);
+    g.horizon_fp += scroll;
+    while (g.horizon_fp < 0)               g.horizon_fp += HORIZON_WRAP_FP;
+    while (g.horizon_fp >= HORIZON_WRAP_FP) g.horizon_fp -= HORIZON_WRAP_FP;
+
+    /* Look slightly ahead for hills so the horizon rises/dips smoothly */
+    int16_t ahead_c = 0, ahead_h = 0;
+    track_sample_smooth(g.sel_track, (g.player_z >> 4) + 120, &ahead_c, &ahead_h);
+    (void)ahead_c;
+    int16_t target_hill = ahead_h;
+    if (target_hill < -(10 << 4)) target_hill = -(10 << 4);
+    if (target_hill >  (12 << 4)) target_hill =  (12 << 4);
+
+    if (g.hill_y_fp < target_hill) {
+        g.hill_y_fp += 3;
+        if (g.hill_y_fp > target_hill) g.hill_y_fp = target_hill;
+    } else if (g.hill_y_fp > target_hill) {
+        g.hill_y_fp -= 3;
+        if (g.hill_y_fp < target_hill) g.hill_y_fp = target_hill;
+    }
+}
+
+void game_update_race(uint32_t btn, uint32_t edge) {
+    const CarSpec *spec = &CAR_SPECS[g.sel_car];
+
+    /* Starting lights countdown (3 - 2 - 1 - GO!) */
+    if (g.state == STATE_COUNT) {
+        if (g.count_timer > 0) {
+            g.count_timer--;
+            if (g.count_timer == 60 || g.count_timer == 30) {
+                riscplay_audio_sfx_tone(520, 110, 11);
+            } else if (g.count_timer == 0) {
+                g.state = STATE_RACE;
+                g.race_start_cs = hw_read_time_cs();
+                trigger_bubble(0, 70); /* "GO!" only when lights turn green */
+                riscplay_audio_sfx_tone(880, 220, 13);
+                riscplay_audio_play_song(&tg_race_song);
+                riscplay_audio_update_ms(1);
+            }
+        }
+        return;
+    }
+
+    g.race_time_cs = hw_read_time_cs() - g.race_start_cs;
+    if (g.bubble_timer > 0) g.bubble_timer--;
+    if (g.hit_cooldown > 0) g.hit_cooldown--;
+
+    /* Gear shift (manual or automatic) */
+    if (g.manual_gear) {
+        if (BTN_R1(edge) && g.gear < 5) {
+            g.gear++;
+            riscplay_audio_sfx_tone((uint16_t)(700 + g.gear * 60), 45, 8);
+        }
+        if (BTN_L1(edge) && g.gear > 1) {
+            g.gear--;
+            riscplay_audio_sfx_tone((uint16_t)(420 + g.gear * 40), 45, 8);
+        }
+    } else {
+        uint8_t target_g = (uint8_t)(1 + (g.speed / 95));
+        if (target_g > 5) target_g = 5;
+        g.gear = target_g;
+    }
+
+    /* Nitro boost */
+    if ((BTN_TRIANGLE(edge) || BTN_R2(edge)) &&
+        g.nitros > 0 && g.nitro_timer == 0 && g.fuel > 40) {
+        g.nitros--;
+        g.nitro_timer = 110;
+        trigger_bubble(1, 75);
+        riscplay_audio_sfx_noise(1, 180, 11);
+    }
+
+    /* Max speed calculation */
+    int16_t max_spd = spec->max_speed;
+    if (g.manual_gear) {
+        int16_t gear_cap = (int16_t)(115 + (int16_t)g.gear * 82);
+        if (gear_cap < max_spd) max_spd = gear_cap;
+    }
+    if (g.nitro_timer > 0) {
+        g.nitro_timer--;
+        max_spd += 120;
+    }
+    if (g.fuel <= 0) {
+        max_spd = 110;
+    }
+
+    /* Throttle & brake (accept both X and UP for comfortable keyboard play) */
+    bool accel = (BTN_X(btn) || BTN_UP(btn));
+    bool brake = (BTN_SQUARE(btn) || BTN_CIRCLE(btn) || BTN_DOWN(btn));
+
+    if (brake) {
+        g.speed -= 15;
+    } else if (accel) {
+        int16_t boost = (g.nitro_timer > 0) ? 7 : 0;
+        int16_t drag = (int16_t)(g.speed >> 6);
+        int16_t gain = (int16_t)(spec->accel + boost - drag);
+        if (gain < 1) gain = 1;
+        g.speed += gain;
+    } else {
+        g.speed -= 4;
+    }
+
+    /* Offroad drag (beyond +-124 world units, unless inside pit lane) */
+    bool offroad = (g.player_x < -124 || g.player_x > 124);
+    if (offroad && !g.in_pit && g.speed > 170) {
+        g.speed -= 9;
+    }
+
+    if (g.speed < 0) g.speed = 0;
+    if (g.speed > max_spd) g.speed -= 6;
+
+    /* Smooth track curvature at player's exact Z */
+    int16_t cur_curve_fp = 0, cur_hill_fp = 0;
+    track_sample_smooth(g.sel_track, g.player_z >> 4, &cur_curve_fp, &cur_hill_fp);
+    (void)cur_hill_fp;
+
+    /* Smooth steering (-STEER_MAX .. +STEER_MAX) */
+    int16_t steer_req = 0;
+    if (BTN_LEFT(btn))  steer_req -= STEER_MAX;
+    if (BTN_RIGHT(btn)) steer_req += STEER_MAX;
+
+    if (steer_req < 0) {
+        g.steer -= 3;
+        if (g.steer < -STEER_MAX) g.steer = -STEER_MAX;
+    } else if (steer_req > 0) {
+        g.steer += 3;
+        if (g.steer > STEER_MAX) g.steer = STEER_MAX;
+    } else {
+        if (g.steer > 2) g.steer -= 2;
+        else if (g.steer < -2) g.steer += 2;
+        else g.steer = 0;
+    }
+
+    /* Lateral movement: proportional to speed at low speed, full response above 128 */
+    int32_t spd_scale = (g.speed >= 128) ? 128 : g.speed;
+    int32_t turn_rate = (((int32_t)g.steer * (int32_t)(spec->grip + 10) * spd_scale) >> 12);
+
+    /* Smooth centrifugal force pushes car outward on curves */
+    int32_t centrif = (((int32_t)cur_curve_fp * (int32_t)(g.speed >> 4)) >> 7);
+
+    g.player_x += (int16_t)(turn_rate - centrif);
+    if (g.player_x < -185) g.player_x = -185;
+    if (g.player_x >  185) g.player_x =  185;
+
+    update_horizon_and_hill(cur_curve_fp);
+
+    /* Advance along track */
+    g.player_z += (g.speed >> 2);
+
+    /* Fuel consumption (1 full tank lasts ~1.7 laps -> strategic pit stop!) */
+    if (g.speed > 20 && (g.tick & 7u) == 0 && g.fuel > 0) {
+        g.fuel -= (int16_t)(spec->fuel_burn + (g.nitro_timer ? 3 : 0));
+        if (g.fuel < 0) g.fuel = 0;
+    }
+
+    /* Pit stop on right shoulder inside pit zone */
+    int32_t lap_u = (g.player_z % TRACK_LEN) >> 4;
+    g.in_pit = (track_is_pit_z(lap_u) && g.player_x > 110) ? 1 : 0;
+    if (g.in_pit) {
+        if (g.speed > 175) g.speed -= 10;
+        if (g.fuel < 1000) {
+            g.fuel += 22;
+            if (g.fuel > 1000) g.fuel = 1000;
+            if ((g.tick & 7u) == 0) riscplay_audio_sfx_tone(920, 45, 9);
+        }
+    }
+
+    /* Rivals: smooth lane changes, fair rubber-banding, and clean collisions */
+    for (int i = 0; i < NUM_RIVALS; i++) {
+        Rival *rv = &g.rivals[i];
+
+        int16_t base_spd = (int16_t)(375 + i * 26 + ((int16_t)g.sel_track * 8));
+        int32_t dz_ahead = rv->z - g.player_z;
+
+        /* Gentle rubber-banding keeps rivals engaging across all 3 laps */
+        if (dz_ahead < -(500 << 4))      base_spd += 75;
+        else if (dz_ahead < -(180 << 4)) base_spd += 35;
+        else if (dz_ahead > (650 << 4))  base_spd -= 55;
+        else if (dz_ahead > (300 << 4))  base_spd -= 25;
+
+        if (rv->speed < base_spd) rv->speed += 2;
+        else if (rv->speed > base_spd) rv->speed -= 2;
+
+        rv->z += (rv->speed >> 2);
+
+        /* Smooth lane changes instead of teleporting */
+        if (rv->lane_timer > 0) {
+            rv->lane_timer--;
+        } else {
+            uint8_t lane_idx = (uint8_t)((g.tick + (uint32_t)i * 37u) % 3u);
+            int16_t cand_x = RIVAL_LANES[lane_idx];
+            /* Avoid swerving right into the player if very close */
+            if (dz_ahead > -(140 << 4) && dz_ahead < (180 << 4)) {
+                int16_t pdiff = (int16_t)(cand_x - g.player_x);
+                if (pdiff > -44 && pdiff < 44) {
+                    cand_x = (g.player_x > 0) ? -64 : 64;
+                }
+            }
+            rv->target_x = cand_x;
+            rv->lane_timer = (uint8_t)(95 + ((g.tick + (uint32_t)i * 29u) & 63u));
+        }
+
+        if (rv->x < rv->target_x) {
+            rv->x += 2;
+            if (rv->x > rv->target_x) rv->x = rv->target_x;
+        } else if (rv->x > rv->target_x) {
+            rv->x -= 2;
+            if (rv->x < rv->target_x) rv->x = rv->target_x;
+        }
+
+        /* Collision: both Z values are the cars' real (rear-bumper) positions */
+        if (g.hit_cooldown == 0) {
+            int32_t dz = rv->z - g.player_z;
+            if (dz > -(CAR_LEN_U << 4) && dz < (CAR_LEN_U << 4)) {
+                int16_t dx = (int16_t)(g.player_x - rv->x);
+                if (dx > -46 && dx < 46) {
+                    if (dz >= 0) {
+                        /* We rear-ended the rival: we lose speed, it gets nudged ahead */
+                        g.speed = (int16_t)((g.speed * 3) >> 2);
+                        if (g.speed < 80) g.speed = 80;
+                        rv->z += 160;
+                    } else {
+                        /* Rival hit us from behind: it brakes */
+                        rv->speed -= 60;
+                        rv->z -= 160;
+                    }
+                    g.player_x += (dx >= 0) ? 24 : -24;
+                    if (g.player_x < -175) g.player_x = -175;
+                    if (g.player_x >  175) g.player_x =  175;
+                    g.hit_cooldown = 28;
+                    trigger_bubble(2, 85);
+                    riscplay_audio_sfx_noise(2, 160, 12);
+                }
+            }
+        }
+    }
+
+    /* Standings are computed AFTER everyone moved, from the same Z used to draw */
+    uint8_t rank = 1;
+    for (int i = 0; i < NUM_RIVALS; i++) {
+        if (g.rivals[i].z > g.player_z) rank++;
+    }
+    g.pos = rank;
+
+    /* Lap progression & finish */
+    uint8_t cur_lap = (uint8_t)(1 + (g.player_z / TRACK_LEN));
+    if (cur_lap > g.lap) {
+        g.lap = cur_lap;
+        if (g.lap > TOTAL_LAPS) {
+            g.lap = TOTAL_LAPS;
+            g.finish_pos = g.pos;
+            g.state = STATE_FINISH;
+            riscplay_audio_play_song(&tg_win_song);
+            riscplay_audio_update_ms(1);
+            return;
+        } else {
+            trigger_bubble(3, 90);
+            riscplay_audio_sfx_tone(1047, 140, 12);
+        }
+    }
+}
+
+void game_update_finish(uint32_t edge) {
+    /* Coast smoothly to a stop after crossing the finish line */
+    if (g.speed > 0) {
+        g.speed -= 6;
+        if (g.speed < 0) g.speed = 0;
+        int16_t c_fp = 0, h_fp = 0;
+        track_sample_smooth(g.sel_track, g.player_z >> 4, &c_fp, &h_fp);
+        (void)h_fp;
+        update_horizon_and_hill(c_fp);
+        g.player_z += (g.speed >> 2);
+    }
+    if (g.steer > 0) g.steer--;
+    else if (g.steer < 0) g.steer++;
+
+    if (BTN_X(edge)) {
+        g.state = STATE_TITLE;
+        riscplay_audio_stop();
+    }
+}

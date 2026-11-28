@@ -1,0 +1,41 @@
+# AGENTS.md — Guia do Repositório Top-gear-CG
+
+Instruções objetivas para agentes que forem manter ou evoluir este projeto.
+
+## Visão geral
+- **Entregável principal (professor / Riscplay):** CPU **DRV32** (RISC-V **RV32I / ILP32**, **sem** extensão M), RAM de programa **32 KiB** (limite útil `0x7000` = 28.672 bytes, reservando 4 KiB para pilha), PPU `320×180` com paleta de 256 cores (`255` = transparente) e APU de 4 canais.
+- **Execução nativa local (opcional, sem navegador):** a pasta isolada `native/` compila os mesmos fontes de `src/` para `x86_64` Linux (X11 + PulseAudio via `dlopen`) gerando `dist/topgear-linux`, **sem alterar nenhum arquivo de `src/`** nem o entregável Riscplay.
+
+## Mapa de arquivos
+- `src/main.c` — loop principal, entrada, atualização de áudio (`riscplay_audio_update_time`) e cálculo de FPS via `hw_read_time_cs()`.
+- `src/game.h` — `GameCtx g`, constantes, macros de botões (`BTN_*`) e protótipos.
+- `src/track.h` / `src/track.c` — 4 pistas (`3600` unidades cada) e `track_sample_smooth()` (interpolação de 64 unidades usando apenas shifts).
+- `src/physics.c` — física do jogador, esterço suave (`-16..+16`), força centrífuga, combustível, pit stop, IA dos rivais e colisões.
+- `src/render.c` — único arquivo de `src/` que inclui `console.h`; projeção em perspectiva real (1 linha de tela = 1 linha de pista, `z = PROJ_K / r`), batching na PPU, props/rivais projetados pelo `Z` exato com escala por degraus de sprites, HUD, contador de FPS e telas de título/largada/chegada.
+- `src/console.h`, `src/riscplay_audio.*`, `src/linker.ld`, `src/startup.S` — SDK oficial do Riscplay (**não alterar**).
+- `assets/sprites/` + `assets/manifest.json` — PNGs (máx. `127×127`). O `manifest.json` lista só o que vai para a SDRAM (77 assets; o Studio aceita no máximo **128**).
+- `assets/atlas.json` + `scripts/gen_atlas.py` — empacotam sprites pequenos em `atlas_*.png` e geram `src/atlas.h` com as **mesmas macros** (`X_ADDR`, `X_WIDTH`...). Os PNGs individuais continuam sendo as fontes: edite-os, não o atlas. Em membros de atlas, `X_WIDTH` é a largura **com margem**; a largura visível é `X_VIS_WIDTH`.
+- `scripts/gen_scaled.py` — gera os tamanhos intermediários de carros/árvores/placas (`*_w<N>.png`) e as tabelas `roadline_*.png` / `checker_line.png`.
+- `scripts/gen_font.py` — fonte A–Z (`font_a.png`, `font_b.png`); no `render.c`, usar `draw_text()` para textos novos em vez de criar sprites.
+- `src/udiv64.c` — `__udivdi3` compacta (224 B em vez de 1,8 KiB), usada pelo SDK de áudio. Correta para qualquer operando.
+- `scripts/build.py` — gera os atlas, compila `src/*.c` (RV32I), mostra a **RAM total (com BSS)** e gera `dist/topgear.riscplay.json`, `dist/topgear.json.prog` e `dist/topgear.html`.
+- `scripts/check.py` — **gate obrigatório** (ver abaixo).
+- `native/` — shim isolado (`console.h`, `platform_x11.c`, `audio_native.c`, `build_native.py`) que gera `dist/topgear-linux`.
+
+## Regras importantes
+1. **Nunca quebre o entregável Riscplay:** qualquer ajuste de plataforma Linux fica exclusivamente em `native/`. `src/` deve continuar 100% compatível com o `server.py` do Riscplay Studio (`RV32I/ILP32`, `dirty: false`).
+2. **`console.h` define funções não-`static`:** inclua `console.h` **somente em `src/render.c`**.
+3. **Sem divisão/multiplicação cara em loops críticos:** o DRV32 é `RV32I` puro (~2 M instr/s no Studio) — prefira bitshifts, a tabela `ROW_Z`, `row_for_dz()` (busca binária) e `mul_small(a, b)` com `b` pequeno e não-negativo.
+3b. **Profundidade:** `g.player_z` é a posição real do carro (traseira). A câmera fica `PROJ_K / (CAR_ROW_Y - horizonte)` unidades atrás. Ranking, voltas, colisões e a linha de chegada usam esse mesmo `Z` — não reintroduza offsets só visuais.
+3c. **Dados por linha:** `ROW_CX/ROW_CV/ROW_FL` são indexados por `r` (y = horizonte + r; meia-largura `ROW_HALF_W(r)`). Não crie vetores paralelos. Nos loops quentes use `ppu_span()`.
+3d. **Custo da PPU no Studio:** cada render é cobrado pelo tamanho da *última cópia executada* para o buffer; evite cópias grandes antes de muitos sprites pequenos (por isso o HUD é desenhado em faixas de 2 linhas e a grama em blocos ≤ 4 linhas). A física roda em passo fixo de 30 Hz (`main.c`).
+4. **Sprites de curva dos carros:** `CAR_*_R1`/`R2` viram para a **esquerda** e `CAR_*_L1`/`L2` para a **direita** (já mapeado em `CAR_SPR` em `src/render.c`).
+5. **Limites de `draw_solid`:** nunca copie mais pixels do que o sprite sólido possui na SDRAM (ex.: `STRIPE_WHITE` = `16×4`, `HUD_PANEL` = `127×22` → use `draw_panel()` para altura > 22 px).
+
+## Build e verificação
+```bash
+python3 scripts/build.py          # gera entregável Riscplay em dist/ (html, json.prog, riscplay.json)
+python3 scripts/check.py          # gate: RAM, assets, Studio idêntico, 3 voltas nas 4 pistas a 30 FPS
+python3 native/build_native.py    # gera executável nativo Linux em dist/topgear-linux
+```
+Antes de uma otimização que não deve mudar a imagem: `check.py --save-scenes DIR`; depois: `check.py --compare-scenes DIR` (deve dar 0 pixel diferente).

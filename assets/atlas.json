@@ -1,0 +1,168 @@
+{
+ "atlases": [
+  {
+   "name": "digits",
+   "align": "left",
+   "members": [
+    "dig_0.png",
+    "dig_1.png",
+    "dig_2.png",
+    "dig_3.png",
+    "dig_4.png",
+    "dig_5.png",
+    "dig_6.png",
+    "dig_7.png",
+    "dig_8.png",
+    "dig_9.png"
+   ]
+  },
+  {
+   "name": "labels",
+   "align": "left",
+   "members": [
+    "lbl_kmh.png",
+    "lbl_lap.png",
+    "lbl_pos.png",
+    "lbl_nitro.png",
+    "lbl_gear.png"
+   ]
+  },
+  {
+   "name": "bubbles",
+   "align": "left",
+   "members": [
+    "bubble_go.png",
+    "bubble_way.png",
+    "bubble_heck.png",
+    "bubble_faster.png"
+   ]
+  },
+  {
+   "name": "flags",
+   "align": "left",
+   "members": [
+    "flag_usa.png",
+    "flag_bra.png",
+    "flag_jpn.png",
+    "flag_ita.png"
+   ]
+  },
+  {
+   "name": "nitro",
+   "align": "left",
+   "members": [
+    "nitro_1.png",
+    "nitro_2.png"
+   ]
+  },
+  {
+   "name": "smoke",
+   "align": "left",
+   "members": [
+    "smoke_1.png",
+    "smoke_2.png"
+   ]
+  },
+  {
+   "name": "gearbox",
+   "align": "left",
+   "members": [
+    "gear_man.png",
+    "gear_auto.png"
+   ]
+  },
+  {
+   "name": "scenery",
+   "align": "center",
+   "members": [
+    "tree_w20.png",
+    "tree_far.png",
+    "tree_w10.png",
+    "tree_w6.png",
+    "sign_w17.png",
+    "sign_far.png",
+    "sign_w8.png"
+   ]
+  },
+  {
+   "name": "car_red_turn",
+   "align": "center",
+   "members": [
+    "car_red_l1.png",
+    "car_red_r1.png",
+    "car_red_l2.png",
+    "car_red_r2.png"
+   ]
+  },
+  {
+   "name": "car_red_small",
+   "align": "center",
+   "members": [
+    "car_red_far.png",
+    "car_red_w15.png",
+    "car_red_w11.png",
+    "car_red_w7.png"
+   ]
+  },
+  {
+   "name": "car_white_turn",
+   "align": "center",
+   "members": [
+    "car_white_l1.png",
+    "car_white_r1.png",
+    "car_white_l2.png",
+    "car_white_r2.png"
+   ]
+  },
+  {
+   "name": "car_white_small",
+   "align": "center",
+   "members": [
+    "car_white_far.png",
+    "car_white_w15.png",
+    "car_white_w11.png",
+    "car_white_w7.png"
+   ]
+  },
+  {
+   "name": "car_purple_turn",
+   "align": "center",
+   "members": [
+    "car_purple_l1.png",
+    "car_purple_r1.png",
+    "car_purple_l2.png",
+    "car_purple_r2.png"
+   ]
+  },
+  {
+   "name": "car_purple_small",
+   "align": "center",
+   "members": [
+    "car_purple_far.png",
+    "car_purple_w15.png",
+    "car_purple_w11.png",
+    "car_purple_w7.png"
+   ]
+  },
+  {
+   "name": "car_blue_turn",
+   "align": "center",
+   "members": [
+    "car_blue_l1.png",
+    "car_blue_r1.png",
+    "car_blue_l2.png",
+    "car_blue_r2.png"
+   ]
+  },
+  {
+   "name": "car_blue_small",
+   "align": "center",
+   "members": [
+    "car_blue_far.png",
+    "car_blue_w15.png",
+    "car_blue_w11.png",
+    "car_blue_w7.png"
+   ]
+  }
+ ]
+}
