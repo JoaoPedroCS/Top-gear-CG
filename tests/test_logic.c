@@ -27,6 +27,7 @@ static int fails, checks;
 #define B_DOWN  (1u << 6)
 #define B_LEFT  (1u << 7)
 #define B_L2    (1u << 8)
+#define B_R1    (1u << 11)
 #define B_X     (1u << 14)
 
 static void boot(void) { memset(&g, 0, sizeof g); fake_cs = 1000; game_init(); }

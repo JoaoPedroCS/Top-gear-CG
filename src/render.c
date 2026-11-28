@@ -414,6 +414,10 @@ static void render_hud_top(uint32_t fb) {
 
     int32_t rpm_w = ((int32_t)g.speed * 64) / 520;
     if (rpm_w > 64) rpm_w = 64;
+    if (g.manual_gear && g.gear < 5 &&
+        g.speed >= 90 + mul_small((int32_t)g.gear, 82u) && (g.frame & 4u)) {
+        rpm_w = 64;
+    }
     if (rpm_w > 48) {
         draw_solid(fb, BAR_GREEN_ADDR, BAR_GREEN_PALETTE_ADDR, 246, 8, 48, 6);
         draw_solid(fb, BAR_RED_ADDR,   BAR_RED_PALETTE_ADDR,   294, 8, rpm_w - 48, 6);

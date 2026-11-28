@@ -91,6 +91,7 @@ void game_init(void) {
     g.braking = 0;
     g.sliding = 0;
     g.draft = 0;
+    g.shift_boost = 0;
 }
 
 void game_start_race(void) {
@@ -120,6 +121,7 @@ void game_start_race(void) {
     g.braking = 0;
     g.sliding = 0;
     g.draft = 0;
+    g.shift_boost = 0;
 
     uint8_t cid = 0;
     for (int i = 0; i < g.num_rivals; i++) {
@@ -263,6 +265,7 @@ void game_update_race(uint32_t btn, uint32_t edge) {
     /* Gear shift (manual or automatic) */
     if (g.manual_gear) {
         if (BTN_R1(edge) && g.gear < 5) {
+            if (g.speed >= (115 + (int16_t)g.gear * 82) - 25) g.shift_boost = 30;
             g.gear++;
             riscplay_audio_sfx_tone((uint16_t)(700 + g.gear * 60), 45, 8);
         }
@@ -315,6 +318,7 @@ void game_update_race(uint32_t btn, uint32_t edge) {
         g.speed -= 15;
     } else if (accel) {
         int16_t boost = (g.nitro_timer > 0) ? 7 : 0;
+        if (g.shift_boost > 0) boost++;
         int16_t drag = (int16_t)(g.speed >> 6);
         int16_t gain = (int16_t)(spec->accel + boost + slope_acc - drag);
         if (gain < 1) gain = 1;
@@ -322,6 +326,7 @@ void game_update_race(uint32_t btn, uint32_t edge) {
     } else {
         g.speed += (int16_t)(-4 + slope_acc);
     }
+    if (g.shift_boost > 0) g.shift_boost--;
 
     /* Offroad drag & curb rumble (beyond +-124 / +-112, unless inside pit lane or pit ramp) */
     bool offroad = (g.player_x < -124 || g.player_x > 124);
@@ -561,6 +566,7 @@ void game_update_finish(uint32_t edge) {
     g.braking = 0;
     g.sliding = 0;
     g.draft = 0;
+    g.shift_boost = 0;
     /* Coast smoothly to a stop after crossing the finish line */
     if (g.speed > 0) {
         g.speed -= 6;

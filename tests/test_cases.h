@@ -418,7 +418,21 @@ static void test_roadside_collisions(void) {
     CHECK(g.hit_cooldown == 0);
 }
 
+/* ===== 2.7 Cambio manual com recompensa ===== */
+static void test_manual_shift_boost(void) {
+    boot(); g.manual_gear = 1; start_green();
+    put_player(100, 0, 187);        /* gear 1 cap = 115 + 82 = 197; 187 is in window */
+    step(B_X | B_R1, B_R1);
+    CHECK(g.gear == 2 && g.shift_boost > 0);
+
+    boot(); g.manual_gear = 1; start_green();
+    put_player(100, 0, 100);        /* well below shift window */
+    step(B_X | B_R1, B_R1);
+    CHECK(g.gear == 2 && g.shift_boost == 0);
+}
+
 static void run_all(void) {
+    test_manual_shift_boost();
     test_roadside_collisions();
     test_surfaces();
     test_slipstream();
