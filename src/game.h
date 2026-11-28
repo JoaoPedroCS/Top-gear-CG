@@ -174,6 +174,7 @@ typedef struct {
     uint8_t  in_pit;
     uint8_t  braking;
     uint8_t  sliding;
+    uint8_t  draft;
 
     Rival    rivals[MAX_RIVALS];
 } GameCtx;

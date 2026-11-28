@@ -90,6 +90,7 @@ void game_init(void) {
     g.fps_last_cs = hw_read_time_cs();
     g.braking = 0;
     g.sliding = 0;
+    g.draft = 0;
 }
 
 void game_start_race(void) {
@@ -118,6 +119,7 @@ void game_start_race(void) {
     g.in_pit = 0;
     g.braking = 0;
     g.sliding = 0;
+    g.draft = 0;
 
     uint8_t cid = 0;
     for (int i = 0; i < g.num_rivals; i++) {
@@ -298,7 +300,7 @@ void game_update_race(uint32_t btn, uint32_t edge) {
         max_spd += 120;
     }
     /* Hills affect top speed: uphill (cur_hill_fp < 0) slows, downhill boosts */
-    max_spd += (int16_t)(cur_hill_fp >> 2);
+    max_spd += (int16_t)(cur_hill_fp >> 2) + (int16_t)g.draft;
     if (g.fuel <= 0) {
         max_spd = 110;
     }
@@ -402,7 +404,8 @@ void game_update_race(uint32_t btn, uint32_t edge) {
         }
     }
 
-    /* Rivals: smooth lane changes, fair rubber-banding, and clean collisions */
+    /* Rivals: smooth lane changes, fair rubber-banding, slipstream and collisions */
+    bool drafting = false;
     for (int i = 0; i < g.num_rivals; i++) {
         Rival *rv = &g.rivals[i];
 
@@ -458,35 +461,42 @@ void game_update_race(uint32_t btn, uint32_t edge) {
                             (rv->pit_state == PIT_ENTERING) ? 6 : 4;
         rv->x = approach(rv->x, rv->target_x, side_step);
 
-        /* Collision: both Z values are the cars' real (rear-bumper) positions */
-        /* ... and nobody collides through the pit divider */
+        /* Collision & slipstream: both Z values are the cars' real (rear-bumper) positions */
+        /* ... and nobody drafts/collides through the pit divider */
         bool split_by_wall = wall_here &&
             ((g.player_x > PIT_DIVIDER_X) != (rv->x > PIT_DIVIDER_X));
-        if (g.hit_cooldown == 0 && !split_by_wall) {
+        if (!split_by_wall) {
             int32_t dz = rv->z - g.player_z;
-            if (dz > -(CAR_LEN_U << 4) && dz < (CAR_LEN_U << 4)) {
-                int16_t dx = (int16_t)(g.player_x - rv->x);
-                if (dx > -46 && dx < 46) {
-                    if (dz >= 0) {
-                        /* We rear-ended the rival: we lose speed, it gets nudged ahead */
-                        g.speed = (int16_t)((g.speed * 3) >> 2);
-                        if (g.speed < 80) g.speed = 80;
-                        rv->z += 160;
-                    } else {
-                        /* Rival hit us from behind: it brakes */
-                        rv->speed -= 60;
-                        rv->z -= 160;
-                    }
-                    g.player_x += (dx >= 0) ? 24 : -24;
-                    g.lat_vel = 0;
-                    if (g.player_x < -175) g.player_x = -175;
-                    if (g.player_x >  175) g.player_x =  175;
-                    g.hit_cooldown = 28;
-                    trigger_bubble(2, 85);
-                    riscplay_audio_sfx_noise(2, 160, 12);
+            int16_t dx = (int16_t)(g.player_x - rv->x);
+            if (dz >= (60 << 4) && dz <= (260 << 4) && dx > -26 && dx < 26)
+                drafting = true;
+            if (g.hit_cooldown == 0 && dz > -(CAR_LEN_U << 4) && dz < (CAR_LEN_U << 4) &&
+                dx > -46 && dx < 46) {
+                if (dz >= 0) {
+                    /* We rear-ended the rival: we lose speed, it gets nudged ahead */
+                    g.speed = (int16_t)((g.speed * 3) >> 2);
+                    if (g.speed < 80) g.speed = 80;
+                    rv->z += 160;
+                } else {
+                    /* Rival hit us from behind: it brakes */
+                    rv->speed -= 60;
+                    rv->z -= 160;
                 }
+                g.player_x += (dx >= 0) ? 24 : -24;
+                g.lat_vel = 0;
+                if (g.player_x < -175) g.player_x = -175;
+                if (g.player_x >  175) g.player_x =  175;
+                g.hit_cooldown = 28;
+                trigger_bubble(2, 85);
+                riscplay_audio_sfx_noise(2, 160, 12);
             }
         }
+    }
+
+    if (drafting) {
+        g.draft = (g.draft <= 30) ? (uint8_t)(g.draft + 2) : 32;
+    } else if (g.draft > 0) {
+        g.draft--;
     }
 
     if (wall_here) {
@@ -528,6 +538,7 @@ void game_update_race(uint32_t btn, uint32_t edge) {
 void game_update_finish(uint32_t edge) {
     g.braking = 0;
     g.sliding = 0;
+    g.draft = 0;
     /* Coast smoothly to a stop after crossing the finish line */
     if (g.speed > 0) {
         g.speed -= 6;

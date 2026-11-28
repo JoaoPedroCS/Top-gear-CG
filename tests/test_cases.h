@@ -357,7 +357,36 @@ static void test_lateral_inertia(void) {
     CHECK(g.sliding == 1);
 }
 
+/* ===== 2.4 Vacuo (Slipstream) ===== */
+static void test_slipstream(void) {
+    int16_t spd_draft = 0, spd_ctrl = 0;
+    for (int mode = 0; mode < 2; mode++) {
+        boot(); g.sel_track = 0; g.num_rivals = 1; start_green();
+        put_player(1000, 0, 470);
+        g.rivals[0].z = ZU(1150);
+        g.rivals[0].x = (mode == 0) ? 0 : 64;
+        g.rivals[0].target_x = g.rivals[0].x;
+        g.rivals[0].lane_timer = 200;
+        g.rivals[0].speed = 460;
+        g.rivals[0].fuel = 1000;
+        for (int i = 0; i < 60; i++) {
+            g.player_x = 0;
+            g.rivals[0].z = g.player_z + ZU(150);
+            step(B_X, 0);
+        }
+        if (mode == 0) {
+            spd_draft = g.speed;
+            CHECK(g.draft > 0);
+        } else {
+            spd_ctrl = g.speed;
+            CHECK(g.draft == 0);
+        }
+    }
+    CHECK(spd_draft > spd_ctrl);
+}
+
 static void run_all(void) {
+    test_slipstream();
     test_lateral_inertia();
     test_brake_flag();
     test_hills_affect_speed();
