@@ -13,6 +13,8 @@ const CarSpec CAR_SPECS[NUM_CARS] = {
 };
 
 static const int16_t RIVAL_LANES[3] = { -64, 0, 64 };
+/* Cruise speed per rival (kept in a narrow band so 5 rivals stay catchable) */
+static const int16_t RIVAL_PACE[MAX_RIVALS] = { 375, 401, 427, 388, 414 };
 
 static void trigger_bubble(uint8_t id, uint16_t frames) {
     g.bubble_id = id;
@@ -24,6 +26,9 @@ void game_init(void) {
     g.sel_car = 0;
     g.sel_track = 0;
     g.manual_gear = 0;
+    g.menu_row = MENU_CAR;
+    g.total_laps = DEFAULT_LAPS;
+    g.num_rivals = DEFAULT_RIVALS;
     g.prev_btn = 0;
     g.frame = 0;
     g.tick = 0;
@@ -48,8 +53,8 @@ void game_start_race(void) {
     g.nitro_timer = 0;
     g.fuel = 1000;
     g.lap = 1;
-    g.pos = 4;
-    g.finish_pos = 4;
+    g.pos = (uint8_t)(g.num_rivals + 1);
+    g.finish_pos = g.pos;
     g.race_start_cs = 0;
     g.race_time_cs = 0;
     g.hit_cooldown = 0;
@@ -57,7 +62,7 @@ void game_start_race(void) {
     g.in_pit = 0;
 
     uint8_t cid = 0;
-    for (int i = 0; i < NUM_RIVALS; i++) {
+    for (int i = 0; i < g.num_rivals; i++) {
         if (cid == g.sel_car) cid = (uint8_t)((cid + 1) & 3);
         g.rivals[i].car_id = cid;
         cid = (uint8_t)((cid + 1) & 3);
@@ -66,34 +71,44 @@ void game_start_race(void) {
         g.rivals[i].x = (i & 1) ? -56 : 56;
         g.rivals[i].target_x = g.rivals[i].x;
         g.rivals[i].lane_timer = (uint8_t)(75 + i * 35);
-        g.rivals[i].speed = (int16_t)(330 + i * 34);
+        g.rivals[i].speed = (int16_t)(330 + i * 24);
     }
 
     riscplay_audio_stop();
     riscplay_audio_sfx_tone(440, 120, 11);
 }
 
+/* One menu value: moves by dir (-1/+1); cars/tracks wrap, counters saturate */
+static void menu_change(int dir) {
+    switch (g.menu_row) {
+    case MENU_CAR:   g.sel_car   = (uint8_t)((g.sel_car + dir) & 3);   break;
+    case MENU_TRACK: g.sel_track = (uint8_t)((g.sel_track + dir) & 3); break;
+    case MENU_LAPS: {
+        int v = g.total_laps + dir;
+        if (v >= 1 && v <= MAX_LAPS) g.total_laps = (uint8_t)v;
+        break;
+    }
+    case MENU_RIVALS: {
+        int v = g.num_rivals + dir;
+        if (v >= 1 && v <= MAX_RIVALS) g.num_rivals = (uint8_t)v;
+        break;
+    }
+    default:         g.manual_gear ^= 1; break;
+    }
+    riscplay_audio_sfx_tone(dir > 0 ? 580 : 520, 50, 9);
+}
+
 void game_update_title(uint32_t edge) {
-    if (BTN_LEFT(edge)) {
-        g.sel_car = (uint8_t)((g.sel_car + 3) & 3);
-        riscplay_audio_sfx_tone(520, 50, 9);
-    }
-    if (BTN_RIGHT(edge)) {
-        g.sel_car = (uint8_t)((g.sel_car + 1) & 3);
-        riscplay_audio_sfx_tone(580, 50, 9);
-    }
     if (BTN_UP(edge)) {
-        g.sel_track = (uint8_t)((g.sel_track + 3) & 3);
-        riscplay_audio_sfx_tone(660, 50, 9);
+        g.menu_row = (uint8_t)(g.menu_row ? g.menu_row - 1 : MENU_ROWS - 1);
+        riscplay_audio_sfx_tone(660, 40, 8);
     }
     if (BTN_DOWN(edge)) {
-        g.sel_track = (uint8_t)((g.sel_track + 1) & 3);
-        riscplay_audio_sfx_tone(620, 50, 9);
+        g.menu_row = (uint8_t)((g.menu_row + 1 < MENU_ROWS) ? g.menu_row + 1 : 0);
+        riscplay_audio_sfx_tone(620, 40, 8);
     }
-    if (BTN_SQUARE(edge) || BTN_TRIANGLE(edge) || BTN_L1(edge) || BTN_R1(edge)) {
-        g.manual_gear ^= 1;
-        riscplay_audio_sfx_tone(780, 60, 9);
-    }
+    if (BTN_LEFT(edge))  menu_change(-1);
+    if (BTN_RIGHT(edge)) menu_change(1);
     if (BTN_X(edge)) {
         game_start_race();
     }
@@ -269,10 +284,10 @@ void game_update_race(uint32_t btn, uint32_t edge) {
     }
 
     /* Rivals: smooth lane changes, fair rubber-banding, and clean collisions */
-    for (int i = 0; i < NUM_RIVALS; i++) {
+    for (int i = 0; i < g.num_rivals; i++) {
         Rival *rv = &g.rivals[i];
 
-        int16_t base_spd = (int16_t)(375 + i * 26 + ((int16_t)g.sel_track * 8));
+        int16_t base_spd = (int16_t)(RIVAL_PACE[i] + ((int16_t)g.sel_track * 8));
         int32_t dz_ahead = rv->z - g.player_z;
 
         /* Gentle rubber-banding keeps rivals engaging across all 3 laps */
@@ -340,7 +355,7 @@ void game_update_race(uint32_t btn, uint32_t edge) {
 
     /* Standings are computed AFTER everyone moved, from the same Z used to draw */
     uint8_t rank = 1;
-    for (int i = 0; i < NUM_RIVALS; i++) {
+    for (int i = 0; i < g.num_rivals; i++) {
         if (g.rivals[i].z > g.player_z) rank++;
     }
     g.pos = rank;
@@ -349,8 +364,8 @@ void game_update_race(uint32_t btn, uint32_t edge) {
     uint8_t cur_lap = (uint8_t)(1 + (g.player_z / TRACK_LEN));
     if (cur_lap > g.lap) {
         g.lap = cur_lap;
-        if (g.lap > TOTAL_LAPS) {
-            g.lap = TOTAL_LAPS;
+        if (g.lap > g.total_laps) {
+            g.lap = g.total_laps;
             g.finish_pos = g.pos;
             g.state = STATE_FINISH;
             riscplay_audio_play_song(&tg_win_song);

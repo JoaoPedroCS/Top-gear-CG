@@ -249,7 +249,7 @@ static void draw_number(uint32_t fb, int32_t val, int32_t x, int32_t y, int digi
 /* Original A-Z font (two 8x126 sheets, 14 glyphs each). Draws upper-case text,
    '.', '!' and spaces; used by menus and overlays. 7 px advance, like digits. */
 #define FONT_ADV 7
-static __attribute__((unused)) void draw_text(uint32_t fb, const char *txt, int32_t x, int32_t y) {
+static void draw_text(uint32_t fb, const char *txt, int32_t x, int32_t y) {
     for (; *txt; txt++, x += FONT_ADV) {
         char c = *txt;
         int32_t idx;
@@ -276,6 +276,9 @@ static void render_fps(uint32_t fb, int32_t x, int32_t y) {
     }
 }
 
+static const char *const CAR_NAMES[NUM_CARS] = { "CANNIBAL", "SIDEWINDER", "RAZOR", "WEASEL" };
+static const char *const TRACK_NAMES[NUM_TRACKS] = { "USA", "BRAZIL", "JAPAN", "ITALY" };
+
 /* ===== Title screen ===== */
 static void render_title(uint32_t fb) {
     set_backgound(fb, 0x02);
@@ -286,7 +289,7 @@ static void render_title(uint32_t fb) {
     draw_sprite(fb, &s_logo_r, 160, 4);
 
     /* Selected car side view */
-    draw_sprite(fb, &CAR_SPR[g.sel_car][POSE_SIDE], 26, 98);
+    draw_sprite(fb, &CAR_SPR[g.sel_car][POSE_SIDE], 20, 108);
 
     /* Selected car stat bars (Speed / Accel / Grip / Economy) */
     const CarSpec *sp = &CAR_SPECS[g.sel_car];
@@ -299,26 +302,32 @@ static void render_title(uint32_t fb) {
     if (w_grip > 60) w_grip = 60;
     if (w_eco  > 60) w_eco  = 60;
 
-    draw_panel(fb, 26, 134, 92, 22);
-    draw_solid(fb, BAR_RED_ADDR,   BAR_RED_PALETTE_ADDR,   30, 137, w_spd,  3);
-    draw_solid(fb, BAR_GREEN_ADDR, BAR_GREEN_PALETTE_ADDR, 30, 142, w_acc,  3);
-    draw_solid(fb, BAR_GREEN_ADDR, BAR_GREEN_PALETTE_ADDR, 30, 147, w_grip, 3);
-    draw_solid(fb, BAR_GREEN_ADDR, BAR_GREEN_PALETTE_ADDR, 30, 152, w_eco,  3);
+    draw_panel(fb, 20, 142, 92, 22);
+    draw_solid(fb, BAR_RED_ADDR,   BAR_RED_PALETTE_ADDR,   24, 145, w_spd,  3);
+    draw_solid(fb, BAR_GREEN_ADDR, BAR_GREEN_PALETTE_ADDR, 24, 150, w_acc,  3);
+    draw_solid(fb, BAR_GREEN_ADDR, BAR_GREEN_PALETTE_ADDR, 24, 155, w_grip, 3);
+    draw_solid(fb, BAR_GREEN_ADDR, BAR_GREEN_PALETTE_ADDR, 24, 160, w_eco,  3);
 
-    /* Country flag & track number */
-    draw_panel(fb, 144, 108, 62, 32);
-    draw_sprite(fb, &FLAG_SPR[g.sel_track], 154, 118);
-    draw_number(fb, (int32_t)(g.sel_track + 1), 182, 119, 1);
-
-    /* Transmission selector */
-    static const Sprite s_gman  = SPR(GEAR_MAN);
-    static const Sprite s_gauto = SPR(GEAR_AUTO);
-    draw_sprite(fb, g.manual_gear ? &s_gman : &s_gauto, 240, 96);
+    /* Race setup: one row per option, the selected one is marked */
+    draw_panel(fb, 132, 97, 174, 65);
+    static const char *const MENU_NAMES[MENU_ROWS] = { "CAR", "TRACK", "LAPS", "RIVALS", "GEARS" };
+    for (int i = 0; i < MENU_ROWS; i++) {
+        int32_t y = 101 + i * 12;
+        if (i == g.menu_row)
+            draw_solid(fb, BAR_RED_ADDR, BAR_RED_PALETTE_ADDR, 136, y + 2, 4, 5);
+        draw_text(fb, MENU_NAMES[i], 144, y);
+    }
+    draw_text(fb, CAR_NAMES[g.sel_car], 200, 101);
+    draw_sprite(fb, &FLAG_SPR[g.sel_track], 200, 113);
+    draw_text(fb, TRACK_NAMES[g.sel_track], 224, 113);
+    draw_number(fb, g.total_laps, 200, 125, 1);
+    draw_number(fb, g.num_rivals, 200, 137, 1);
+    draw_text(fb, g.manual_gear ? "MANUAL" : "AUTO", 200, 149);
 
     /* Blinking START prompt */
     if ((g.frame & 31u) < 22u) {
         static const Sprite s_start = SPR(LBL_START);
-        draw_sprite(fb, &s_start, 114, 162);
+        draw_sprite(fb, &s_start, 114, 168);
     }
 
     render_fps(fb, 294, 4);
@@ -743,19 +752,16 @@ static void render_race(uint32_t fb) {
 
     /* Rivals sorted far-to-near (painter's order). Cars ahead of us are drawn
        before the player sprite, cars behind us (closer to the camera) after it. */
-    int order[NUM_RIVALS] = { 0, 1, 2 };
-    for (int a = 0; a < NUM_RIVALS - 1; a++) {
-        for (int b = a + 1; b < NUM_RIVALS; b++) {
-            if (g.rivals[order[a]].z < g.rivals[order[b]].z) {
-                int tmp = order[a];
-                order[a] = order[b];
-                order[b] = tmp;
-            }
-        }
+    int num_rivals = g.num_rivals;
+    uint8_t order[MAX_RIVALS];
+    for (int a = 0; a < num_rivals; a++) {          /* insertion sort */
+        int b = a;
+        for (; b > 0 && g.rivals[order[b - 1]].z < g.rivals[a].z; b--) order[b] = order[b - 1];
+        order[b] = (uint8_t)a;
     }
 
-    int behind_from = NUM_RIVALS;
-    for (int idx = 0; idx < NUM_RIVALS; idx++) {
+    int behind_from = num_rivals;
+    for (int idx = 0; idx < num_rivals; idx++) {
         const Rival *rv = &g.rivals[order[idx]];
         if (rv->z <= g.player_z) { behind_from = idx; break; }
         draw_rival(fb, rv, cam_z, hy, rbot);
@@ -796,7 +802,7 @@ static void render_race(uint32_t fb) {
         draw_sprite(fb, nf, px + ps_w - 18, py + (int32_t)ps->h - 5);
     }
 
-    for (int idx = behind_from; idx < NUM_RIVALS; idx++) {
+    for (int idx = behind_from; idx < num_rivals; idx++) {
         draw_rival(fb, &g.rivals[order[idx]], cam_z, hy, rbot);
     }
 

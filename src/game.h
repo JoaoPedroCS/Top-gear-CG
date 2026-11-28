@@ -26,6 +26,9 @@ enum {
     STATE_FINISH = 3
 };
 
+/* Title menu rows (UP/DOWN selects, LEFT/RIGHT changes) */
+enum { MENU_CAR = 0, MENU_TRACK, MENU_LAPS, MENU_RIVALS, MENU_GEAR, MENU_ROWS };
+
 /* ===== Core world & road constants ===== */
 #define BASE_HORIZON      76
 
@@ -47,7 +50,8 @@ enum {
 #define SIM_HZ_DEN        10
 #define SIM_MAX_STEPS     4
 
-#define TOTAL_LAPS        3
+#define DEFAULT_LAPS      3
+#define MAX_LAPS          5
 #define TRACK_LEN_UNITS   3600
 #define TRACK_LEN         (TRACK_LEN_UNITS << 4)
 #define PIT_START_U       3100
@@ -55,7 +59,8 @@ enum {
 
 #define NUM_CARS          4
 #define NUM_TRACKS        4
-#define NUM_RIVALS        3
+#define DEFAULT_RIVALS    3
+#define MAX_RIVALS        5
 
 #define ROAD_HALF_WORLD   128
 #define STEER_MAX         16
@@ -99,6 +104,9 @@ typedef struct {
     uint8_t  sel_car;
     uint8_t  sel_track;
     uint8_t  manual_gear;
+    uint8_t  menu_row;
+    uint8_t  total_laps;    /* 1..MAX_LAPS */
+    uint8_t  num_rivals;    /* 1..MAX_RIVALS: only rivals[0..num_rivals-1] race */
     uint32_t prev_btn;
     uint32_t frame;         /* rendered frames (animations) */
     uint32_t tick;          /* fixed 30 Hz simulation steps */
@@ -131,7 +139,7 @@ typedef struct {
     uint16_t bubble_timer;
     uint8_t  in_pit;
 
-    Rival    rivals[NUM_RIVALS];
+    Rival    rivals[MAX_RIVALS];
 } GameCtx;
 
 extern GameCtx g;

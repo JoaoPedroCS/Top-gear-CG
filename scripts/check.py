@@ -37,7 +37,8 @@ TRACKS = ("USA", "Brasil", "Japao", "Italia")
 
 G_FIELDS = (
     "state sel_car sel_track frame player_z player_x speed steer horizon_fp hill_y_fp "
-    "gear nitros nitro_timer fuel lap pos finish_pos count_timer bubble_timer in_pit rivals"
+    "gear nitros nitro_timer fuel lap pos finish_pos count_timer bubble_timer in_pit rivals "
+    "menu_row total_laps num_rivals"
 ).split()
 RIVAL_FIELDS = "z x speed car_id".split()
 
@@ -92,19 +93,20 @@ function run(vm,done){
     if(++guard>6000) throw Error('timeout do emulador');
   }
 }
-/* Corrida completa com piloto automático: 3 voltas, pit na 2a volta, nitro. */
+/* Corrida completa com piloto automático: 3 voltas, 5 rivais, pit na 2a volta, nitro. */
 function bench(track){
   const vm=make(), samples=[]; let n=0, li=0, lp=0, lc=0, stop=false, raceFrames=0;
   let pitted=false, maxLap=0, menu=[];
-  for(let i=0;i<track;i++) menu.push(BTN.DOWN,BTN.DOWN,BTN.DOWN,0,0,0);
-  menu.push(0,0,BTN.X,BTN.X,BTN.X,0);
+  menu.push(0,0,0,0,0,0,0,0,BTN.X,BTN.X,BTN.X,0);
   vm.onFrame=()=>{
     n++;
     const st=rd8(vm,'state');
     const di=vm.instructions-li, dp=vm.ppuTotal-lp, dv=(vm.cycles-lc)/(CPU_HZ/60);
     const prevPresent=lc;
     li=vm.instructions; lp=vm.ppuTotal; lc=vm.cycles;
-    if(menu.length){vm.buttons=menu.shift();return;}
+    if(menu.length){
+      if(st===0&&n>2){wr8(vm,'sel_track',track);wr8(vm,'num_rivals',5);wr8(vm,'total_laps',3);}
+      vm.buttons=menu.shift();return;}
     if(st===1||st===2){
       let m=BTN.UP;
       const z=rd32(vm,'player_z')>>4, lapu=z%3600, lap=rd8(vm,'lap'), x=rd16(vm,'player_x');
@@ -143,7 +145,7 @@ function scene(sc){
       for(let i=0;i<f.length;i+=4)s+=String.fromCharCode(f[i],f[i+1],f[i+2]);
       shot=btoa(s);return;}
     for(const [k,v] of Object.entries(sc.g)){
-      if(['state','sel_car','sel_track','gear','nitros','lap','pos','finish_pos','in_pit'].includes(k))wr8(vm,k,v);
+      if(['state','sel_car','sel_track','menu_row','total_laps','num_rivals','gear','nitros','lap','pos','finish_pos','in_pit'].includes(k))wr8(vm,k,v);
       else if(['player_z','horizon_fp','frame'].includes(k))wr32(vm,k,v);
       else wr16(vm,k,v);
     }
@@ -166,15 +168,17 @@ def make_scenes() -> list[dict]:
         g = dict(state=1, frame=0, count_timer=1000, sel_track=track, sel_car=car,
                  player_z=z << 4, player_x=x, steer=steer, speed=0, hill_y_fp=hill,
                  horizon_fp=horizon, gear=4, nitros=2, nitro_timer=0, fuel=730, lap=2,
-                 pos=3, bubble_timer=0, in_pit=0)
+                 pos=3, bubble_timer=0, in_pit=0, num_rivals=3, total_laps=3)
         g.update(extra)
         riv = [{"z": (z + dz) << 4, "x": rx, "car": c} for dz, rx, c in rivals]
-        far = [{"z": 0, "x": 0, "car": 1}] * (3 - len(riv))
+        far = [{"z": 0, "x": 0, "car": 1}] * (5 - len(riv))
         return {"name": name, "g": g, "rivals": riv + far}
 
     return [
-        {"name": "titulo_usa_red", "g": dict(state=0, frame=0, sel_car=0, sel_track=0)},
-        {"name": "titulo_ita_blue", "g": dict(state=0, frame=0, sel_car=3, sel_track=3)},
+        {"name": "titulo_usa_red", "g": dict(state=0, frame=0, sel_car=0, sel_track=0,
+                                             menu_row=0, total_laps=3, num_rivals=3)},
+        {"name": "titulo_ita_blue", "g": dict(state=0, frame=0, sel_car=3, sel_track=3,
+                                              menu_row=3, total_laps=5, num_rivals=5)},
         race("largada", 0, 1, x=-48, rivals=((44, 56, 1), (104, -56, 2), (164, 56, 3)),
              count_timer=20),
         race("curva_brasil", 1, 620, x=40, steer=-12, hill=-60, horizon=900, car=1,
@@ -186,7 +190,8 @@ def make_scenes() -> list[dict]:
         {"name": "chegada", "g": dict(state=3, frame=0, speed=0, steer=0, sel_track=2,
                                       sel_car=1, player_z=40 << 4, player_x=0, hill_y_fp=0,
                                       horizon_fp=0, gear=1, nitros=0, nitro_timer=0, fuel=500,
-                                      lap=3, pos=2, finish_pos=2, bubble_timer=0, in_pit=0)},
+                                      lap=3, pos=2, finish_pos=2, bubble_timer=0, in_pit=0,
+                                      num_rivals=3, total_laps=3, count_timer=0)},
     ]
 
 
