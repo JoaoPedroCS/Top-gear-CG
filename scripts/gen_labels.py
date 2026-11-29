@@ -7,16 +7,22 @@ Uso: python3 scripts/gen_labels.py
 """
 from PIL import Image
 
-from gen_font import G, OUTLINE, SPRITES, glyph
+from gen_font import G, OUTLINE, ROWS, SPRITES, glyph
 
 WHITE = (248, 248, 248, 255)
 BLACK = (16, 16, 24, 255)
 
-# Acentos 4x2 (linhas 1..2 de uma célula 8x4), na mesma ordem usada no render.c
+# Acentos 4x2 (linhas 1..2 de uma célula 8x4), na mesma ordem usada no render.c.
+# Seguidos por '"' (8x4) e pelos símbolos de HUD '/' e 'º' (8x9 cada).
 ACCENTS = (
-    ("...##", "..##."),      # agudo  (')
-    (".##.#", "#.##."),      # til    (~)
-    ("..#..", ".#.#."),      # circunflexo (^)
+    ("...##", "..##."),      # agudo  (')  off 0
+    (".##.#", "#.##."),      # til    (~)  off 8
+    ("..#..", ".#.#."),      # circunflexo (^) off 16
+    ("#.#..", "#.#.."),      # aspas  (")  off 24 (segundos no cronômetro)
+)
+HUD_GLYPHS = (
+    "00001 00010 00010 00100 01000 01000 10000",  # '/' off 32 (8x9)
+    "01110 10001 01110 00000 11111 00000 00000",  # 'º' off 50 (8x9)
 )
 BUBBLE_EXTRA = {"?": "01110 10001 00001 00110 00100 00000 00100"}
 # nome do arquivo -> linhas ('\'' = agudo sobre a próxima letra)
@@ -37,7 +43,8 @@ def word(text: str) -> Image.Image:
 
 
 def accents() -> Image.Image:
-    sheet = Image.new("RGBA", (8, 4 * len(ACCENTS)), (0, 0, 0, 0))
+    h = 4 * len(ACCENTS) + 9 * len(HUD_GLYPHS)
+    sheet = Image.new("RGBA", (8, h), (0, 0, 0, 0))
     yellow = (255, 240, 48, 255)
     for n, rows in enumerate(ACCENTS):
         on = {(x + 1, y + 1) for y, r in enumerate(rows) for x, v in enumerate(r) if v == "#"}
@@ -48,6 +55,16 @@ def accents() -> Image.Image:
                         sheet.putpixel((x + dx, 4 * n + y + dy), OUTLINE)
         for x, y in on:
             sheet.putpixel((x, 4 * n + y), yellow)
+    y0 = 4 * len(ACCENTS)
+    for n, bits in enumerate(HUD_GLYPHS):
+        on = {(x + 1, y + 1) for y, row in enumerate(bits.split()) for x, v in enumerate(row) if v == "1"}
+        for x, y in on:
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    if (x + dx, y + dy) not in on:
+                        sheet.putpixel((x + dx, y0 + 9 * n + y + dy), OUTLINE)
+        for x, y in on:
+            sheet.putpixel((x, y0 + 9 * n + y), ROWS[y - 1] + (255,))
     return sheet
 
 

@@ -2,6 +2,7 @@
 #pragma GCC optimize ("no-tree-loop-im", "no-move-loop-invariants", "no-caller-saves", "no-tree-pre", "no-tree-forwprop")
 #include "game.h"
 #include "track.h"
+#include "track_maps.h"
 #include "console.h"
 #include "generated_assets.h"
 #include "atlas.h"      /* small sprites packed into atlases (scripts/gen_atlas.py) */
@@ -15,6 +16,7 @@ static const uint32_t FB_ADDR[2] = { 0x00A080u, 0x018180u };
  * per-frame loop never divides (the DRV32 has no hardware divider).
  */
 #define MAX_ROWS   120
+#define RBOT       (179 - BASE_HORIZON)
 #define ROW_MIN    3        /* rows closer to the horizon than this are plain grass */
 #define PROP_FAR   1150     /* draw distance for roadside props (world units) */
 #define RIVAL_FAR  1700     /* draw distance for rival cars (world units) */
@@ -29,11 +31,11 @@ static const uint32_t FB_ADDR[2] = { 0x00A080u, 0x018180u };
  * r * 9 / 8: nothing else needs to be stored).
  */
 static uint16_t ROW_Z[MAX_ROWS + 1];
-static int16_t  ROW_CX[MAX_ROWS + 1];   /* road centre X */
-static uint8_t  ROW_FL[MAX_ROWS + 1];   /* FL_* bits */
-static uint8_t  ROW_Y[MAX_ROWS + 1];    /* projected screen Y of slice r */
-static uint8_t  ROW_H[MAX_ROWS + 1];    /* visible height to draw (0 = occluded behind crest) */
-static uint8_t  ROW_CLIP[MAX_ROWS + 1]; /* crest occlusion ceiling Y for props/rivals at slice r */
+static int16_t  ROW_CX[RBOT + 1];       /* road centre X */
+static uint8_t  ROW_FL[RBOT + 1];       /* FL_* bits */
+static uint8_t  ROW_Y[RBOT + 1];        /* projected screen Y of slice r */
+static uint8_t  ROW_H[RBOT + 1];        /* visible height to draw (0 = occluded behind crest) */
+static uint8_t  ROW_CLIP[RBOT + 1];     /* crest occlusion ceiling Y for props/rivals at slice r */
 #define FL_STRIPE      1u               /* dark stripe phase */
 #define FL_START       2u               /* start/finish line */
 #define FL_PIT         4u               /* pit lane beside the road */
@@ -89,21 +91,22 @@ enum {
     POSE_LEFT_1   = 1,
     POSE_RIGHT_1  = 2,
     POSE_LEFT_2   = 3,
-    POSE_RIGHT_2  = 4,
-    POSE_SIDE     = 5
+    POSE_RIGHT_2  = 4
 };
 #define TIER_FAR 4
 
-static const Sprite CAR_SPR[NUM_CARS][6] = {
-    { SPR(CAR_RED_S),    SPR(CAR_RED_R1),    SPR(CAR_RED_L1),    SPR(CAR_RED_R2),
-      SPR(CAR_RED_L2),     SPR(CAR_RED_SIDE) },
-    { SPR(CAR_WHITE_S),  SPR(CAR_WHITE_R1),  SPR(CAR_WHITE_L1),  SPR(CAR_WHITE_R2),
-      SPR(CAR_WHITE_L2), SPR(CAR_WHITE_SIDE) },
-    { SPR(CAR_PURPLE_S), SPR(CAR_PURPLE_R1), SPR(CAR_PURPLE_L1), SPR(CAR_PURPLE_R2),
-      SPR(CAR_PURPLE_L2), SPR(CAR_PURPLE_SIDE) },
-    { SPR(CAR_BLUE_S),   SPR(CAR_BLUE_R1),   SPR(CAR_BLUE_L1),   SPR(CAR_BLUE_R2),
-      SPR(CAR_BLUE_L2),   SPR(CAR_BLUE_SIDE) }
+/* Turn atlas base (L1, R1, L2, R2 stacked at stride s->n / 4) and title side view */
+static const Sprite CAR_TURN[NUM_CARS] = {
+    SPR(CAR_RED_L1), SPR(CAR_WHITE_L1), SPR(CAR_PURPLE_L1), SPR(CAR_BLUE_L1)
 };
+static const Sprite CAR_SIDE[NUM_CARS] = {
+    SPR(CAR_RED_SIDE), SPR(CAR_WHITE_SIDE), SPR(CAR_PURPLE_SIDE), SPR(CAR_BLUE_SIDE)
+};
+_Static_assert(CAR_RED_R1_ADDR == CAR_RED_L1_ADDR + (CAR_RED_L1_WIDTH * CAR_RED_L1_HEIGHT) / 4 &&
+               CAR_RED_L2_ADDR == CAR_RED_L1_ADDR + 2 * (CAR_RED_L1_WIDTH * CAR_RED_L1_HEIGHT) / 4 &&
+               CAR_RED_R2_ADDR == CAR_RED_L1_ADDR + 3 * (CAR_RED_L1_WIDTH * CAR_RED_L1_HEIGHT) / 4 &&
+               CAR_BLUE_R2_ADDR == CAR_BLUE_L1_ADDR + 3 * (CAR_BLUE_L1_WIDTH * CAR_BLUE_L1_HEIGHT) / 4,
+               "car turn atlas layout");
 
 /* Rival size ladder (pre-scaled PNGs, widest first) for smooth distance scaling */
 #define NUM_CAR_TIERS 8
@@ -169,17 +172,47 @@ static const Sprite HZ_FIRST = SPR(HZ_USA_0);
  * Members of one atlas are equally spaced and SHARE the atlas palette: moving
  * `step` words must also grow the pixel-to-palette distance (bits 20..31).
  */
-#define ATLAS_STEP(a1, a0) ((uint32_t)((a1) - (a0)) * 0x100001u)
-static const Sprite DIG_FIRST    = SPR(DIG_0);
-static const Sprite FLAG_FIRST   = SPR(FLAG_USA);
-static const Sprite BUBBLE_FIRST = SPR(BUBBLE_GO);
+#define SUB_SPR(NAME, W, H) { ((uint32_t)(NAME##_ADDR) - 0x100000u) | \
+                              (((uint32_t)(NAME##_ADDR) - (uint32_t)(NAME##_PALETTE_ADDR)) << 20), \
+                              (uint16_t)((W) * (H)), (W), (H) }
+#define SPEEDO_STRIDE (HUD_SPEEDO_1_ADDR - HUD_SPEEDO_0_ADDR)
+enum {
+    HS_DIG = 0, HS_BIGDIG, HS_LBL, HS_MAP, HS_FLAG, HS_BUBBLE,
+    HS_SPEEDO, HS_GEAR, HS_FUEL, HS_DOT, HS_ACC4, HS_ACC9,
+    HS_SMOKE, HS_NITRO
+};
+static const Sprite HUD_SPR[] = {
+    SPR(DIG_0),
+    SPR(BIGDIG_0),
+    SPR(LBL_KMH),
+    SPR(MAP_USA),
+    SPR(FLAG_USA),
+    SPR(BUBBLE_GO),
+    SUB_SPR(HUD_SPEEDO_0, 64, 15),
+    SUB_SPR(HUD_GEARS,    64, 10),
+    SUB_SPR(HUD_FUEL,     64,  9),
+    SUB_SPR(HUD_DOTS,      8,  5),
+    SUB_SPR(FONT_ACCENTS,  8,  4),
+    SUB_SPR(FONT_ACCENTS,  8,  9),
+    SPR(SMOKE_1),
+    SPR(NITRO_1),
+};
 _Static_assert(DIG_9_ADDR == DIG_0_ADDR + 9 * (DIG_1_ADDR - DIG_0_ADDR) &&
+               BIGDIG_9_ADDR == BIGDIG_0_ADDR + 9 * (BIGDIG_1_ADDR - BIGDIG_0_ADDR) &&
+               MAP_ITA_ADDR == MAP_USA_ADDR + 3 * (MAP_BRA_ADDR - MAP_USA_ADDR) &&
                FLAG_ITA_ADDR == FLAG_USA_ADDR + 3 * (FLAG_BRA_ADDR - FLAG_USA_ADDR) &&
                BUBBLE_FASTER_ADDR == BUBBLE_GO_ADDR + 3 * (BUBBLE_WAY_ADDR - BUBBLE_GO_ADDR) &&
-               FLAG_BRA_HEIGHT == FLAG_USA_HEIGHT && BUBBLE_WAY_HEIGHT == BUBBLE_GO_HEIGHT,
+               FLAG_BRA_HEIGHT == FLAG_USA_HEIGHT && BUBBLE_WAY_HEIGHT == BUBBLE_GO_HEIGHT &&
+               LBL_LAP_HEIGHT == LBL_KMH_HEIGHT && LBL_POS_HEIGHT == LBL_KMH_HEIGHT &&
+               LBL_NITRO_HEIGHT == LBL_KMH_HEIGHT &&
+               HUD_SPEEDO_0_WIDTH == 64u && HUD_SPEEDO_0_HEIGHT == 120u &&
+               HUD_SPEEDO_1_WIDTH == 64u && HUD_SPEEDO_1_HEIGHT == 120u &&
+               (HUD_SPEEDO_1_ADDR - HUD_SPEEDO_1_PALETTE_ADDR) ==
+               (HUD_SPEEDO_0_ADDR - HUD_SPEEDO_0_PALETTE_ADDR),
                "atlas layout");
 
-/* PPU state caches to avoid redundant palette & SDRAM transfers */
+/* PPU state caches and active framebuffer for the current frame */
+static uint32_t g_fb;
 static uint32_t g_last_pal = 0xFFFFFFFFu;
 static uint32_t g_last_buf_addr = 0xFFFFFFFFu;
 static uint32_t g_last_buf_len  = 0u;
@@ -236,22 +269,28 @@ static void ppu_load_buf(uint32_t addr, uint32_t n_pixels) {
     }
 }
 
-static void draw_sprite(uint32_t fb, const Sprite *s, int32_t x, int32_t y) {
+static __attribute__((noinline))
+void draw_sprite(const Sprite *s, int32_t x, int32_t y) {
     if (x >= 320 || y >= 180 || x + (int32_t)s->w <= 0 || y + (int32_t)s->h <= 0) return;
     ppu_set_pal(SP_PAL(s));
     ppu_load_buf(SP_ADDR(s), s->n);
-    render_sprite(NO_COLLISION, fb, s->w, s->h, x, y, 0, 0);
+    render_sprite(NO_COLLISION, g_fb, s->w, s->h, x, y, 0, 0);
 }
 
 static __attribute__((noinline))
-void draw_member(uint32_t fb, const Sprite *first, uint32_t offset,
-                 int32_t x, int32_t y) {
+void draw_member(const Sprite *first, uint32_t offset, int32_t x, int32_t y) {
     Sprite s = *first;
     s.ap += offset;
-    draw_sprite(fb, &s, x, y);
+    draw_sprite(&s, x, y);
 }
 
-static void draw_sprite_clipped(uint32_t fb, const Sprite *s, int32_t x, int32_t y,
+/* Shared-palette atlas member at `word_off` words past `HUD_SPR[id]` */
+static __attribute__((noinline))
+void draw_atlas(uint32_t id, uint32_t word_off, int32_t x, int32_t y) {
+    draw_member(&HUD_SPR[id], word_off + (word_off << 20), x, y);
+}
+
+static void draw_sprite_clipped(const Sprite *s, int32_t x, int32_t y,
                                 int32_t clip_y, uint32_t flip_x) {
     int32_t h = (int32_t)s->h;
     if (y >= clip_y) return;
@@ -260,10 +299,10 @@ static void draw_sprite_clipped(uint32_t fb, const Sprite *s, int32_t x, int32_t
     ppu_set_pal(SP_PAL(s));
     uint32_t n = (h == (int32_t)s->h) ? (uint32_t)s->n : (uint32_t)mul_small((int32_t)s->w, (uint32_t)h);
     ppu_load_buf(SP_ADDR(s), n);
-    render_sprite(NO_COLLISION, fb, s->w, (uint32_t)h, x, y, flip_x, 0);
+    render_sprite(NO_COLLISION, g_fb, s->w, (uint32_t)h, x, y, flip_x, 0);
 }
 
-static void draw_solid(uint32_t fb, uint32_t addr, uint32_t pal,
+static void draw_solid(uint32_t addr, uint32_t pal,
                        int32_t x, int32_t y, int32_t w, int32_t h) {
     if (y < 0) { h += y; y = 0; }
     if (y + h > 180) h = 180 - y;
@@ -272,6 +311,7 @@ static void draw_solid(uint32_t fb, uint32_t addr, uint32_t pal,
     if (w <= 0 || h <= 0) return;
 
     ppu_set_pal(pal);
+    uint32_t fb = g_fb;
     while (w > 0) {
         int32_t chunk = (w > 127) ? 127 : w;
         ppu_load_buf(addr, (uint32_t)mul_small(chunk, (uint32_t)h));
@@ -281,40 +321,46 @@ static void draw_solid(uint32_t fb, uint32_t addr, uint32_t pal,
     }
 }
 
-static void fill_rows(uint32_t fb, uint32_t addr, uint32_t pal,
+static void fill_rows(uint32_t addr, uint32_t pal,
                       int32_t x, int32_t y, int32_t w, int32_t h) {
     while (h > 0) {
         int32_t ch = (h > 4) ? 4 : h;
-        draw_solid(fb, addr, pal, x, y, w, ch);
+        draw_solid(addr, pal, x, y, w, ch);
         y += ch;
         h -= ch;
     }
 }
 
 static __attribute__((noinline))
-void draw_red(uint32_t fb, int32_t x, int32_t y, int32_t w, int32_t h) {
-    draw_solid(fb, BAR_RED_ADDR, BAR_RED_PALETTE_ADDR, x, y, w, h);
+void draw_red(int32_t x, int32_t y, int32_t w, int32_t h) {
+    draw_solid(BAR_RED_ADDR, BAR_RED_PALETTE_ADDR, x, y, w, h);
 }
 
 static __attribute__((noinline))
-void draw_green(uint32_t fb, int32_t x, int32_t y, int32_t w, int32_t h) {
-    draw_solid(fb, BAR_GREEN_ADDR, BAR_GREEN_PALETTE_ADDR, x, y, w, h);
+void draw_green(int32_t x, int32_t y, int32_t w, int32_t h) {
+    draw_solid(BAR_GREEN_ADDR, BAR_GREEN_PALETTE_ADDR, x, y, w, h);
 }
 
-static void draw_panel(uint32_t fb, int32_t x, int32_t y, int32_t w, int32_t h) {
+static void draw_panel(int32_t x, int32_t y, int32_t w, int32_t h) {
     while (h > 0) {
         int32_t ch = (h > 22) ? 22 : h;
-        draw_solid(fb, HUD_PANEL_ADDR, HUD_PANEL_PALETTE_ADDR, x, y, w, ch);
+        draw_solid(HUD_PANEL_ADDR, HUD_PANEL_PALETTE_ADDR, x, y, w, ch);
         y += ch;
         h -= ch;
     }
 }
 
-static void draw_digit(uint32_t fb, uint32_t d, int32_t x, int32_t y) {
-    draw_member(fb, &DIG_FIRST, d * ATLAS_STEP(DIG_1_ADDR, DIG_0_ADDR), x, y);
+static __attribute__((noinline))
+void draw_digit(uint32_t d, int32_t x, int32_t y) {
+    draw_atlas(HS_DIG, d * (DIG_1_ADDR - DIG_0_ADDR), x, y);
 }
 
-static void draw_number(uint32_t fb, int32_t val, int32_t x, int32_t y, int digits) {
+static __attribute__((noinline))
+void draw_big_digit(uint32_t d, int32_t x, int32_t y) {
+    draw_atlas(HS_BIGDIG, d * (BIGDIG_1_ADDR - BIGDIG_0_ADDR), x, y);
+}
+
+static void draw_number(int32_t val, int32_t x, int32_t y, int digits) {
     if (val < 0) val = 0;
     int32_t buf[5];
     for (int i = digits - 1; i >= 0; i--) {
@@ -322,7 +368,7 @@ static void draw_number(uint32_t fb, int32_t val, int32_t x, int32_t y, int digi
         val /= 10;
     }
     for (int i = 0; i < digits; i++) {
-        draw_digit(fb, (uint32_t)buf[i], x + i * 7, y);
+        draw_digit((uint32_t)buf[i], x + i * 7, y);
     }
 }
 
@@ -330,21 +376,19 @@ static void draw_number(uint32_t fb, int32_t val, int32_t x, int32_t y, int digi
    '.', '!' and spaces; used by menus and overlays. 7 px advance, like digits.
    Accents are written before their letter: '\'' acute, '~' tilde, '^' circumflex. */
 #define FONT_ADV 7
-static void draw_text(uint32_t fb, const char *txt, int32_t x, int32_t y) {
+static void draw_text(const char *txt, int32_t x, int32_t y) {
     for (; *txt; txt++, x += FONT_ADV) {
         char c = *txt;
         int32_t idx;
         if (c >= 'A' && c <= 'Z')      idx = c - 'A';
-        else if (c >= '0' && c <= '9') { draw_digit(fb, (uint32_t)(c - '0'), x, y); continue; }
+        else if (c >= '0' && c <= '9') { draw_digit((uint32_t)(c - '0'), x, y); continue; }
         else if (c == '.')             idx = 26;
         else if (c == '!')             idx = 27;
         else {
             if (c == '\'' || c == '~' || c == '^') {
                 /* 8x4 mark above the next letter; no advance */
                 uint32_t off = (c == '\'') ? 0u : (c == '~') ? 8u : 16u;
-                uint32_t base = FONT_ACCENTS_ADDR + off, pal = FONT_ACCENTS_PALETTE_ADDR;
-                Sprite mark = { (base - 0x100000u) | ((base - pal) << 20), 32, 8, 4 };
-                draw_sprite(fb, &mark, x, y - 2);
+                draw_atlas(HS_ACC4, off, x, y - 2);
                 x -= FONT_ADV;
             }
             continue;
@@ -354,17 +398,17 @@ static void draw_text(uint32_t fb, const char *txt, int32_t x, int32_t y) {
         /* each glyph is 8x9 = 72 px = 18 SDRAM words */
         uint32_t off = (uint32_t)((idx << 4) + (idx << 1));
         Sprite gl = { (base + off - 0x100000u) | ((base + off - pal) << 20), 72, 8, 9 };
-        draw_sprite(fb, &gl, x, y);
+        draw_sprite(&gl, x, y);
     }
 }
 
-static void render_fps(uint32_t fb, int32_t x, int32_t y) {
-    draw_panel(fb, x, y, 22, 13);
-    draw_number(fb, (int32_t)g.fps, x + 4, y + 2, 2);
+static void render_fps(int32_t x, int32_t y) {
+    draw_panel(x, y, 22, 13);
+    draw_number((int32_t)g.fps, x + 4, y + 2, 2);
     if (g.fps >= 25) {
-        draw_green(fb, x + 2, y + 11, 18, 2);
+        draw_green(x + 2, y + 11, 18, 2);
     } else {
-        draw_red(fb, x + 2, y + 11, 18, 2);
+        draw_red(x + 2, y + 11, 18, 2);
     }
 }
 
@@ -372,17 +416,17 @@ static const char *const CAR_NAMES[NUM_CARS] = { "CANIBAL", "CASCAVEL", "NAVALHA
 static const char *const TRACK_NAMES[NUM_TRACKS] = { "EUA", "BRASIL", "JAP~AO", "IT'ALIA" };
 
 /* ===== Title screen ===== */
-static void render_title(uint32_t fb) {
-    fill_sky(fb, MENU_SKY);
+static void render_title(void) {
+    fill_sky(g_fb, MENU_SKY);
 
     static const Sprite s_logo_l = SPR(LOGO_LEFT);
     static const Sprite s_logo_r = SPR(LOGO_RIGHT);
-    draw_sprite(fb, &s_logo_l, 58, 4);
-    draw_sprite(fb, &s_logo_r, 160, 4);
+    draw_sprite(&s_logo_l, 58, 4);
+    draw_sprite(&s_logo_r, 160, 4);
 
     /* Selected car side view (centered above stats, shared wheel baseline) */
-    const Sprite *car_spr = &CAR_SPR[g.sel_car][POSE_SIDE];
-    draw_sprite(fb, car_spr, 69 - ((int32_t)car_spr->w >> 1), 127 - (int32_t)car_spr->h);
+    const Sprite *car_spr = &CAR_SIDE[g.sel_car];
+    draw_sprite(car_spr, 69 - ((int32_t)car_spr->w >> 1), 127 - (int32_t)car_spr->h);
 
     /* Selected car stat bars (Speed / Accel / Grip / Fuel Economy) */
     const CarSpec *sp = &CAR_SPECS[g.sel_car];
@@ -394,40 +438,39 @@ static void render_title(uint32_t fb) {
     };
     static const char *const STAT_NAMES[4] = { "VELOC", "ACEL.", "ADER.", "COMB." };
 
-    draw_panel(fb, 14, 128, 110, 38);
+    draw_panel(14, 128, 110, 38);
     for (int i = 0; i < 4; i++) {
         int32_t w = stats[i];
         if (w < 0)  w = 0;
         if (w > 60) w = 60;
         int32_t y = 129 + i * 9;
-        draw_text(fb, STAT_NAMES[i], 18, y);
-        draw_solid(fb, ROAD_DARK_ADDR, ROAD_DARK_PALETTE_ADDR, 58, y + 3, 60, 3);
-        draw_green(fb, 58, y + 3, w,  3);
+        draw_text(STAT_NAMES[i], 18, y);
+        draw_solid(ROAD_DARK_ADDR, ROAD_DARK_PALETTE_ADDR, 58, y + 3, 60, 3);
+        draw_green(58, y + 3, w,  3);
     }
 
     /* Race setup: one row per option, the selected one is marked */
-    draw_panel(fb, 132, 97, 174, 69);
+    draw_panel(132, 97, 174, 69);
     static const char *const MENU_NAMES[MENU_ROWS] = { "CARRO", "PISTA", "VOLTAS", "RIVAIS", "FREIO" };
     for (int i = 0; i < MENU_ROWS; i++) {
         int32_t y = 103 + i * 12;
         if (i == g.menu_row)
-            draw_red(fb, 136, y + 2, 4, 5);
-        draw_text(fb, MENU_NAMES[i], 144, y);
+            draw_red(136, y + 2, 4, 5);
+        draw_text(MENU_NAMES[i], 144, y);
     }
-    draw_text(fb, CAR_NAMES[g.sel_car], 200, 103);
-    draw_member(fb, &FLAG_FIRST,
-                g.sel_track * ATLAS_STEP(FLAG_BRA_ADDR, FLAG_USA_ADDR), 200, 115);
-    draw_text(fb, TRACK_NAMES[g.sel_track], 224, 115);
-    draw_number(fb, g.total_laps, 200, 127, 1);
-    draw_number(fb, g.num_rivals, 200, 139, 1);
-    draw_text(fb, g.assist ? "AUTO" : "MANUAL", 200, 151);
+    draw_text(CAR_NAMES[g.sel_car], 200, 103);
+    draw_atlas(HS_FLAG, g.sel_track * (FLAG_BRA_ADDR - FLAG_USA_ADDR), 200, 115);
+    draw_text(TRACK_NAMES[g.sel_track], 224, 115);
+    draw_digit(g.total_laps, 200, 127);
+    draw_digit(g.num_rivals, 200, 139);
+    draw_text(g.assist ? "AUTO" : "MANUAL", 200, 151);
 
     /* Blinking START prompt */
     if ((g.frame & 31u) < 22u) {
-        draw_text(fb, "APERTE X PARA CORRER", 90, 169);
+        draw_text("APERTE X PARA CORRER", 90, 169);
     }
 
-    render_fps(fb, 294, 4);
+    render_fps(294, 4);
 }
 
 /* ===== Horizon skyline ===== */
@@ -442,101 +485,142 @@ static void select_country(uint32_t track) {
     tree_off = want;
 }
 
-static void render_horizon(uint32_t fb, int32_t hy) {
+static void render_horizon(int32_t hy) {
     int32_t hoff = g.horizon_fp >> 4;
     int32_t start_x = -(hoff % 126);
     int32_t tile = (hoff / 126) & 7;
+    uint32_t fb = g_fb;
     for (int i = 0; i < 4; i++) {
         int32_t tx = start_x + i * 126;
         if (tx >= 320) break;
         uint32_t n = (uint32_t)((g.sel_track << 3) + ((tile + i) & 7));
-        draw_member(fb, &HZ_FIRST, n * HZ_STRIDE, tx, hy - 32);
+        Sprite s = HZ_FIRST;
+        s.ap += n * HZ_STRIDE;
+        ppu_set_pal(SP_PAL(&s));
+        uint32_t addr = SP_ADDR(&s);
+        /* 4-row strips (504 px = 126 words): keeps PPU spriteLength <= 504 before grass */
+        for (int32_t sy = 0; sy < 32; sy += 4, addr += 126u) {
+            ppu_load_buf(addr, 504u);
+            render_sprite(NO_COLLISION, fb, 126u, 4u, tx, hy - 32 + sy, 0, 0);
+        }
     }
 }
 
-/* ===== Race HUD ===== */
-static void render_hud_top(uint32_t fb) {
-    /* Top bar in 2-row strips: small PPU buffers keep the following tiny
-       digit renders cheap in the Studio's PPU timing model. */
-    ppu_set_pal(HUD_PANEL_PALETTE_ADDR);
-    ppu_load_buf(HUD_PANEL_ADDR, 127u * 2u);
-    for (int32_t y = 0; y < 22; y += 2) {
-        render_sprite(NO_COLLISION, fb, 127, 2, 0,   y, 0, 0);
-        render_sprite(NO_COLLISION, fb, 127, 2, 127, y, 0, 0);
-        render_sprite(NO_COLLISION, fb, 127, 2, 193, y, 0, 0);
-    }
+/* ===== Race HUD (Top Gear 2 style, directly over sky & scenery) ===== */
+#define HUD_MAP_X 259
+#define HUD_MAP_Y 15
 
-    static const Sprite s_pos = SPR(LBL_POS);
-    static const Sprite s_lap = SPR(LBL_LAP);
-    static const Sprite s_kmh = SPR(LBL_KMH);
-    static const Sprite s_n2o = SPR(LBL_NITRO);
-    static const Sprite s_gr  = SPR(LBL_GEAR);
-
-    draw_sprite(fb, &s_pos, 6, 6);
-    draw_number(fb, g.pos, 28, 6, 1);
-
-    draw_sprite(fb, &s_lap, 52, 6);
-    draw_number(fb, g.lap, 90, 6, 1);
-
-    int32_t kmh = ((int32_t)g.speed * 5) >> 3;
-    draw_number(fb, kmh, 112, 6, 3);
-    draw_sprite(fb, &s_kmh, 136, 6);
-
-    draw_sprite(fb, &s_gr, 168, 6);
-    draw_number(fb, g.gear, 178, 6, 1);
-
-    draw_sprite(fb, &s_n2o, 198, 6);
-    draw_number(fb, g.nitros, 222, 6, 1);
-
-    int32_t rpm_w = ((int32_t)g.speed * 64) / 520;
-    if (rpm_w > 64) rpm_w = 64;
-    if (rpm_w > 48) {
-        draw_green(fb, 246, 8, 48, 6);
-        draw_red(fb, 294, 8, rpm_w - 48, 6);
-    } else if (rpm_w > 0) {
-        draw_green(fb, 246, 8, rpm_w, 6);
-    }
-
+static __attribute__((noinline))
+void draw_map_dot(int32_t z_fp, uint32_t dot_idx) {
+    int32_t u = z_fp >> 4;
+    if (u < 0) u = 0;
+    while (u >= TRACK_LEN_UNITS) u -= TRACK_LEN_UNITS;
+    int32_t t = (u * 1747) >> 16;          /* 0..255 along the closed loop */
+    int32_t i0 = (t >> 4) & (MAP_PTS - 1);
+    int32_t i1 = (i0 + 1) & (MAP_PTS - 1);
+    int32_t frac = t & 15;
+    const uint8_t (*pts)[2] = TRACK_MAP_XY[g.sel_track];
+    int32_t mx = HUD_MAP_X + pts[i0][0] + (((int32_t)(pts[i1][0] - pts[i0][0]) * frac) >> 4);
+    int32_t my = HUD_MAP_Y + pts[i0][1] + (((int32_t)(pts[i1][1] - pts[i0][1]) * frac) >> 4);
+    draw_atlas(HS_DOT, dot_idx * 10u, mx - 2, my - 2);
 }
 
-/* HUD parts that overlap the road: drawn after the scene */
-static void render_hud_side(uint32_t fb) {
-    static const Sprite s_fg  = SPR(FUEL_GAUGE);
+/* Top sky HUD (y <= 43): drawn right after render_horizon() so its final tiny
+   digit copy resets the PPU spriteLength from 4032 -> 72 before road/grass. */
+static void render_hud_top(void) {
+    /* --- Top-left: rising speedometer bars + large KMH + AUTO gears --- */
+    int32_t spd = g.speed;
+    int32_t slvl = (spd <= 0) ? 0 : ((spd * 15 + 480) >> 9);
+    if (slvl > 15) slvl = 15;
+    uint32_t sw = (uint32_t)(slvl & 7) * 240u;
+    draw_member(&HUD_SPR[HS_SPEEDO], sw + (sw << 20) + ((slvl >= 8) ? SPEEDO_STRIDE : 0u), 4, 3);
 
-    /* Fuel gauge (empties top-to-bottom from F to E) */
-    draw_sprite(fb, &s_fg, 306, 112);
-    int32_t empty_h = ((int32_t)(1000 - g.fuel) * 38) / 1000;
-    if (empty_h > 0) {
-        if (empty_h > 38) empty_h = 38;
-        draw_solid(fb, HUD_PANEL_ADDR, HUD_PANEL_PALETTE_ADDR, 307, 121, 6, empty_h);
+    int32_t kmh = (spd * 5) >> 3;
+    int32_t d0 = 0, d1 = 0;
+    while (kmh >= 100) { d0++; kmh -= 100; }
+    while (kmh >= 10)  { d1++; kmh -= 10; }
+    if (d0)       draw_big_digit((uint32_t)d0, 5,  19);
+    if (d0 || d1) draw_big_digit((uint32_t)d1, 16, 19);
+    draw_big_digit((uint32_t)kmh, 27, 19);
+    draw_atlas(HS_LBL, 0u, 40, 22);                          /* KMH */
+
+    uint32_t gi = (g.gear >= 1 && g.gear <= 5) ? (uint32_t)(g.gear - 1) : 0u;
+    draw_atlas(HS_GEAR, gi * 160u, 4, 33);
+
+    /* --- Top-right: race time M'SS"CC (ends on 72-px digit!) --- */
+    uint32_t cs = g.race_time_cs;
+    uint32_t sec = cs / 100u;
+    uint32_t csec = cs - sec * 100u;
+    uint32_t min = sec / 60u;
+    sec -= min * 60u;
+    if (min > 9u) min = 9u;
+    draw_digit(min, 264, 4);
+    draw_atlas(HS_ACC4, 0u, 269, 3);
+    draw_number((int32_t)sec, 276, 4, 2);
+    draw_atlas(HS_ACC4, 24u, 291, 3);
+    draw_number((int32_t)csec, 298, 4, 2);
+}
+
+/* Lower/overlay HUD: drawn after the road/props/rivals so it never clips behind hills */
+static void render_hud_bottom(void) {
+    /* --- Left: horizontal fuel bar E..F, BOX!, N2O --- */
+    int32_t fuel = g.fuel;
+    int32_t flvl = (fuel <= 0) ? 0 : (1 + ((fuel * 12) >> 10));
+    if (flvl > 12) flvl = 12;
+    draw_atlas(HS_FUEL, (uint32_t)flvl * 144u, 4, 45);
+
+    if ((fuel < FUEL_WARN || g.in_pit) && (g.frame & 15u) < 10u) {
+        draw_text("BOX!", 71, 45);
     }
 
-    if ((g.fuel < FUEL_WARN || g.in_pit) && (g.frame & 15u) < 10u) {
-        draw_text(fb, "BOX!", 274, 148);
+    draw_atlas(HS_LBL, LBL_NITRO_ADDR - LBL_KMH_ADDR, 4, 56);
+    draw_digit(g.nitros, 26, 56);
+    if (g.nitro_timer > 0) {
+        int32_t nw = (int32_t)(g.nitro_timer >> 2);
+        if (nw > 0) {
+            draw_panel(35, 57, nw + 2, 7);
+            draw_red(36, 58, nw, 5);
+        }
     }
 
-    render_fps(fb, 294, 24);
+    /* --- Right: track minimap + rivals & player dots, VOLTA 1/3, placement (4o) --- */
+    draw_atlas(HS_MAP, (uint32_t)g.sel_track * (MAP_BRA_ADDR - MAP_USA_ADDR),
+               HUD_MAP_X, HUD_MAP_Y);
+    for (int i = 0; i < g.num_rivals; i++) {
+        draw_map_dot(g.rivals[i].z, g.rivals[i].car_id);
+    }
+    draw_map_dot(g.player_z, 4u + ((g.frame >> 3) & 1u));
+
+    draw_atlas(HS_LBL, LBL_LAP_ADDR - LBL_KMH_ADDR, 252, 47);
+    draw_digit(g.lap, 291, 47);
+    draw_atlas(HS_ACC9, 32u, 298, 47);
+    draw_digit(g.total_laps, 306, 47);
+
+    draw_big_digit(g.pos, 294, 58);
+    draw_atlas(HS_ACC9, 50u, 305, 58);
+
+    render_fps(294, 164);
 }
 
 /* Corner warning: the sign points the way and the digit is the sharpness (3..6).
    When braking must start, a red bar and a blinking BRAKE appear. */
-static void render_warning(uint32_t fb) {
+static void render_warning(void) {
     if (!g.warn_level) return;
     const Sprite *s = &SIGN_TIER[1];
-    draw_panel(fb, 132, 24, 36, 22);
-    draw_sprite_clipped(fb, s, 144 - ((int32_t)s->w >> 1), 45 - (int32_t)s->h, 180,
+    draw_panel(132, 8, 36, 22);
+    draw_sprite_clipped(s, 144 - ((int32_t)s->w >> 1), 29 - (int32_t)s->h, 180,
                         g.warn_dir < 0);
-    draw_number(fb, g.warn_sharp, 158, 31, 1);
+    draw_digit(g.warn_sharp, 158, 15);
     if (g.warn_level == 2 && (g.frame & 4u) == 0) {
-        draw_red(fb, 126, 48, 48, 6);
-        draw_red(fb, 126, 54, 48, 6);
-        draw_text(fb, "FREIE!", 129, 49);
+        draw_red(126, 32, 48, 6);
+        draw_red(126, 38, 48, 6);
+        draw_text("FREIE!", 129, 33);
     }
 }
 
 /* ===== Starting countdown lights ===== */
-static void render_countdown(uint32_t fb) {
-    draw_panel(fb, 124, 34, 72, 26);
+static void render_countdown(void) {
+    draw_panel(124, 34, 72, 26);
 
     int lit = 1;
     int digit = 3;
@@ -544,87 +628,85 @@ static void render_countdown(uint32_t fb) {
     else if (g.count_timer <= 60) { lit = 2; digit = 2; }
 
     for (int i = 0; i < lit; i++) {
-        draw_red(fb, 130 + i * 14, 42, 10, 10);
+        draw_red(130 + i * 14, 42, 10, 10);
     }
-    draw_number(fb, digit, 178, 42, 1);
+    draw_digit((uint32_t)digit, 178, 42);
 }
 
 /* ===== Finish overlay ===== */
-static void render_finish_overlay(uint32_t fb) {
-    draw_panel(fb, 94, 46, 132, 48);
+static void render_finish_overlay(void) {
+    draw_panel(94, 46, 132, 48);
     if (g.finish_pos == 1) {
-        draw_text(fb, "VIT'ORIA!", 132, 54);
+        draw_text("VIT'ORIA!", 132, 54);
     } else {
-        static const Sprite s_pos = SPR(LBL_POS);
-        draw_sprite(fb, &s_pos, 136, 54);
-        draw_number(fb, g.finish_pos, 162, 54, 1);
+        draw_atlas(HS_LBL, LBL_POS_ADDR - LBL_KMH_ADDR, 136, 54);
+        draw_digit(g.finish_pos, 162, 54);
     }
 
     /* Race time in seconds (hardware 100Hz clock) */
     int32_t secs = (int32_t)(g.race_time_cs / 100u);
-    draw_number(fb, secs, 149, 72, 3);
-
+    draw_number(secs, 149, 72, 3);
 }
 
 /* mm:ss would need a ':' glyph: times are shown as seconds, "SSS.T" */
-static void draw_time(uint32_t fb, uint32_t cs, int32_t x, int32_t y) {
+static void draw_time(uint32_t cs, int32_t x, int32_t y) {
     uint32_t tenths = cs / 10u;
-    draw_number(fb, (int32_t)(tenths / 10u), x, y, 3);
-    draw_text(fb, ".", x + 3 * FONT_ADV, y);
-    draw_number(fb, (int32_t)(tenths % 10u), x + 4 * FONT_ADV, y, 1);
+    draw_number((int32_t)(tenths / 10u), x, y, 3);
+    draw_text(".", x + 3 * FONT_ADV, y);
+    draw_digit(tenths % 10u, x + 4 * FONT_ADV, y);
 }
 
 /* Vertical list of options with a marker on the selected one */
-static void draw_options(uint32_t fb, const char *const *names, int n, int sel,
+static void draw_options(const char *const *names, int n, int sel,
                          int32_t x, int32_t y) {
     for (int i = 0; i < n; i++, y += 12) {
         if (i == sel)
-            draw_red(fb, x - 8, y + 2, 4, 5);
-        draw_text(fb, names[i], x, y);
+            draw_red(x - 8, y + 2, 4, 5);
+        draw_text(names[i], x, y);
     }
 }
 
 /* ===== Result table (full screen: no road to draw behind it) ===== */
-static void render_results(uint32_t fb) {
+static void render_results(void) {
     static const char *const OPTIONS[2] = { "REINICIAR", "MENU" };
-    fill_sky(fb, MENU_SKY);
-    draw_text(fb, "RESULTADO", 128, 6);
+    fill_sky(g_fb, MENU_SKY);
+    draw_text("RESULTADO", 128, 6);
 
     int n = g.num_rivals + 1;
     int32_t y = 20;
-    draw_panel(fb, 48, y - 3, 224, mul_small(18, (uint32_t)n) + 4);
+    draw_panel(48, y - 3, 224, mul_small(18, (uint32_t)n) + 4);
     for (int i = 0; i < n; i++, y += 18) {
         uint32_t id = g.result_order[i];
         bool you = (id == RESULT_PLAYER);
         uint32_t car = you ? g.sel_car : g.rivals[id].car_id;
         if (you)
-            draw_red(fb, 52, y + 3, 4, 9);
-        draw_number(fb, i + 1, 62, y + 3, 1);
-        draw_sprite(fb, &CAR_TIER[car][TIER_FAR], 78, y);
-        draw_text(fb, you ? "VOC^E" : CAR_NAMES[car], 112, y + 3);
-        draw_time(fb, you ? g.race_time_cs : g.rivals[id].finish_cs, 226, y + 3);
+            draw_red(52, y + 3, 4, 9);
+        draw_digit((uint32_t)(i + 1), 62, y + 3);
+        draw_sprite(&CAR_TIER[car][TIER_FAR], 78, y);
+        draw_text(you ? "VOC^E" : CAR_NAMES[car], 112, y + 3);
+        draw_time(you ? g.race_time_cs : g.rivals[id].finish_cs, 226, y + 3);
     }
 
-    draw_text(fb, "MELHOR VOLTA", 90, 134);
-    draw_time(fb, g.best_lap_cs, 194, 134);
-    draw_options(fb, OPTIONS, 2, g.menu_sel, 136, 152);
+    draw_text("MELHOR VOLTA", 90, 134);
+    draw_time(g.best_lap_cs, 194, 134);
+    draw_options(OPTIONS, 2, g.menu_sel, 136, 152);
 
-    render_fps(fb, 294, 4);
+    render_fps(294, 4);
 }
 
 /* Pause menu over the frozen scene */
-static void render_pause_overlay(uint32_t fb) {
+static void render_pause_overlay(void) {
     static const char *const OPTIONS[PAUSE_ROWS] = { "CONTINUAR", "REINICIAR", "MENU" };
-    draw_panel(fb, 104, 40, 112, 60);
-    draw_text(fb, "PAUSA", 142, 46);
-    draw_options(fb, OPTIONS, PAUSE_ROWS, g.menu_sel, 134, 62);
+    draw_panel(104, 40, 112, 60);
+    draw_text("PAUSA", 142, 46);
+    draw_options(OPTIONS, PAUSE_ROWS, g.menu_sel, 134, 62);
 }
 
 /* ===== Main pseudo-3D race renderer ===== */
 
 /* Grass blocks of one shade. A block holds at least one line of its shade and
    is either 4 lines tall or followed by the other shade, so <= 57 blocks exist. */
-#define MAX_GRASS_BLOCKS 64
+#define MAX_GRASS_BLOCKS 58
 static int16_t  G_L[MAX_GRASS_BLOCKS];     /* grass needed left of this x */
 static int16_t  G_R[MAX_GRASS_BLOCKS];     /* ... and right of this x */
 static uint8_t  G_Y[MAX_GRASS_BLOCKS];
@@ -657,7 +739,7 @@ static inline uint32_t fb_row_addr(uint32_t fb, int32_t y) {
 #define FOR_ROAD_ROWS(r) for (int32_t r = rbot; r >= ROW_MIN; r--)
 #define ROW_HALF_W(r)    ((r) + ((r) >> 3))                /* == r * 9 / 8 */
 
-static void draw_rival(uint32_t fb, const Rival *rv, int32_t cam_z, int32_t rbot) {
+static void draw_rival(const Rival *rv, int32_t cam_z, int32_t rbot) {
     int32_t dz = (rv->z >> 4) - cam_z;
     if (dz <= 0 || dz > RIVAL_FAR) return;
     if (dz < (int32_t)ROW_Z[MAX_ROWS]) return;
@@ -670,7 +752,7 @@ static void draw_rival(uint32_t fb, const Rival *rv, int32_t cam_z, int32_t rbot
     int32_t x = ROW_CX[rr] + (((int32_t)rv->x * sx) >> 10);
     const Sprite *rs = pick_tier(CAR_TIER[rv->car_id], CAR_TIER_W, NUM_CAR_TIERS, (CAR_WORLD_W * sx) >> 10);
     if (base_y - (int32_t)rs->h >= 180) return;
-    draw_sprite_clipped(fb, rs, x - ((int32_t)rs->w >> 1), base_y - (int32_t)rs->h, clip_y, 0);
+    draw_sprite_clipped(rs, x - ((int32_t)rs->w >> 1), base_y - (int32_t)rs->h, clip_y, 0);
 }
 
 static void draw_grass_band(uint32_t fb, int32_t r_hi, int32_t r_lo,
@@ -787,8 +869,8 @@ static void render_race(uint32_t fb) {
     int32_t y_sky = BASE_HORIZON + (((int32_t)(-car_h_fp) * PROJ_K) >> 15);
     if (y_sky < 54)  y_sky = 54;
     if (y_sky > 100) y_sky = 100;
-    render_horizon(fb, y_sky);
-    render_hud_top(fb);
+    render_horizon(y_sky);
+    render_hud_top();
 
     /*
      * Bottom-to-top curve & hill integration, one screen line per road slice.
@@ -982,8 +1064,8 @@ static void render_race(uint32_t fb) {
             if (!h || (ROW_FL[r] & FL_STRIPE) != phase) continue;
             int32_t cx = ROW_CX[r], hw = ROW_HALF_W(r), cw = (hw >> 3) + 1;
             int32_t y0 = ROW_Y[r];
-            fill_rows(fb, cb_a, cb_p, cx - hw - cw, y0, cw, h);
-            fill_rows(fb, cb_a, cb_p, cx + hw,      y0, cw, h);
+            fill_rows(cb_a, cb_p, cx - hw - cw, y0, cw, h);
+            fill_rows(cb_a, cb_p, cx + hw,      y0, cw, h);
         }
     }
     for (uint32_t phase = 0; phase < 2; phase++) {
@@ -997,7 +1079,7 @@ static void render_race(uint32_t fb) {
             int32_t cx = ROW_CX[r], hw = ROW_HALF_W(r);
             int32_t y0 = ROW_Y[r];
             if (r >= wide_from)
-                fill_rows(fb, rd_a, rd_p, cx - hw, y0, hw << 1, h);
+                fill_rows(rd_a, rd_p, cx - hw, y0, hw << 1, h);
             /* Pit lane: asphalt continues over the right shoulder */
             if (fl & FL_PIT) {
                 int32_t full = (hw >> 1) + (hw >> 4) + 4;     /* out to X ~ 200 */
@@ -1021,10 +1103,10 @@ static void render_race(uint32_t fb) {
                         ppu_load_buf(rd_a, (uint32_t)pit_w);
                         ppu_span(fb_row_addr(fb, y0), (uint32_t)pit_w, 1, from, y0, 0);
                     } else if (pit_w > 0) {
-                        draw_solid(fb, rd_a, rd_p, from, y0, pit_w, 1);
+                        draw_solid(rd_a, rd_p, from, y0, pit_w, 1);
                     }
                 } else {
-                    fill_rows(fb, rd_a, rd_p, from, y0, pit_w, h);
+                    fill_rows(rd_a, rd_p, from, y0, pit_w, h);
                 }
             }
         }
@@ -1051,15 +1133,15 @@ static void render_race(uint32_t fb) {
                     ppu_load_buf(STRIPE_WHITE_ADDR, (uint32_t)sw);
                     ppu_span(row, (uint32_t)sw, 1, sx, y0, 0);
                 } else {
-                    draw_solid(fb, STRIPE_WHITE_ADDR, STRIPE_WHITE_PALETTE_ADDR, sx, y0, sw, 1);
+                    draw_solid(STRIPE_WHITE_ADDR, STRIPE_WHITE_PALETTE_ADDR, sx, y0, sw, 1);
                 }
             }
         } else {
-            fill_rows(fb, STRIPE_WHITE_ADDR, STRIPE_WHITE_PALETTE_ADDR, lx, y0, ew, h);
-            fill_rows(fb, STRIPE_WHITE_ADDR, STRIPE_WHITE_PALETTE_ADDR, rx, y0, ew, h);
+            fill_rows(STRIPE_WHITE_ADDR, STRIPE_WHITE_PALETTE_ADDR, lx, y0, ew, h);
+            fill_rows(STRIPE_WHITE_ADDR, STRIPE_WHITE_PALETTE_ADDR, rx, y0, ew, h);
             if (!(ROW_FL[r] & FL_STRIPE)) {
                 int32_t sw = (hw >> 4) + 1;
-                fill_rows(fb, STRIPE_WHITE_ADDR, STRIPE_WHITE_PALETTE_ADDR,
+                fill_rows(STRIPE_WHITE_ADDR, STRIPE_WHITE_PALETTE_ADDR,
                           cx - (sw >> 1), y0, sw, h);
             }
         }
@@ -1118,14 +1200,14 @@ static void render_race(uint32_t fb) {
             if (!kind) continue;
             /* braking marker: arrow mirrored when the corner turns left (sign on the right) */
             const Sprite *p = (kind == PROP_SIGN) ? sign_for_row(r) : tree_for_row(r);
-            draw_sprite_clipped(fb, p, cx + (dir < 0 ? -side : side) - ((int32_t)p->w >> 1),
+            draw_sprite_clipped(p, cx + (dir < 0 ? -side : side) - ((int32_t)p->w >> 1),
                                 py - (int32_t)p->h, pclip, (kind == PROP_SIGN && dir > 0));
         }
 
         if (prop_lap_u >= PIT_START_U - 256 && prop_lap_u < PIT_START_U) {
             const Sprite *psign = (r >= 26) ? &s_pit_sign : &s_pit_sign_far;
             int32_t px_side = (r * (158 * 9)) >> 10;
-            draw_sprite_clipped(fb, psign, cx + px_side - ((int32_t)psign->w >> 1),
+            draw_sprite_clipped(psign, cx + px_side - ((int32_t)psign->w >> 1),
                                 py - (int32_t)psign->h, pclip, 0);
         }
     }
@@ -1144,7 +1226,7 @@ static void render_race(uint32_t fb) {
     for (int idx = 0; idx < num_rivals; idx++) {
         const Rival *rv = &g.rivals[order[idx]];
         if (rv->z <= g.player_z) { behind_from = idx; break; }
-        draw_rival(fb, rv, cam_z, rbot);
+        draw_rival(rv, cam_z, rbot);
     }
 
     /* Player car pose from smooth steer (-16..+16) */
@@ -1170,7 +1252,12 @@ static void render_race(uint32_t fb) {
         shake_y = 1;
     }
 
-    const Sprite *ps = &CAR_SPR[g.sel_car][pose];
+    Sprite ps_buf = (pose == POSE_STRAIGHT) ? CAR_TIER[g.sel_car][0] : CAR_TURN[g.sel_car];
+    if (pose != POSE_STRAIGHT) {
+        uint32_t woff = (uint32_t)((pose - 1u) ^ 1u) * (ps_buf.n >> 2);
+        ps_buf.ap += woff + (woff << 20);
+    }
+    const Sprite *ps = &ps_buf;
     int32_t ps_cx = 160 + (g.steer >> 2) + shake_x;
     int32_t ps_w  = CAR_POSE_W[g.sel_car][pose];
     int32_t px = ps_cx - (ps_w >> 1);                   /* visible left edge */
@@ -1178,64 +1265,61 @@ static void render_race(uint32_t fb) {
 
     /* Tire smoke only means something: past the grip limit, or on the grass */
     if (g.sliding || (offroad && g.speed > 170)) {
-        static const Sprite s_smk1 = SPR(SMOKE_1);
-        static const Sprite s_smk2 = SPR(SMOKE_2);
-        const Sprite *sm = (g.frame & 4u) ? &s_smk1 : &s_smk2;
-        draw_sprite(fb, sm, px - 6, py + (int32_t)ps->h - 7);
-        draw_sprite(fb, sm, px + ps_w - 10, py + (int32_t)ps->h - 7);
+        uint32_t sm_off = (g.frame & 4u) ? 0u : (SMOKE_2_ADDR - SMOKE_1_ADDR);
+        draw_atlas(HS_SMOKE, sm_off, px - 6, py + (int32_t)ps->h - 7);
+        draw_atlas(HS_SMOKE, sm_off, px + ps_w - 10, py + (int32_t)ps->h - 7);
     }
 
-    draw_sprite(fb, ps, ps_cx - ((int32_t)ps->w >> 1), py);
+    draw_sprite(ps, ps_cx - ((int32_t)ps->w >> 1), py);
 
     /* Glowing brake lights when braking */
     if (g.braking) {
         int32_t by = py + (int32_t)ps->h - 11;
-        draw_red(fb, px + 5, by, 6, 3);
-        draw_red(fb, px + ps_w - 11, by, 6, 3);
+        draw_red(px + 5, by, 6, 3);
+        draw_red(px + ps_w - 11, by, 6, 3);
     }
 
     /* Twin nitro exhaust flames */
     if (g.nitro_timer > 0) {
-        static const Sprite s_n1 = SPR(NITRO_1);
-        static const Sprite s_n2 = SPR(NITRO_2);
-        const Sprite *nf = (g.frame & 2u) ? &s_n1 : &s_n2;
-        draw_sprite(fb, nf, px + 10, py + (int32_t)ps->h - 5);
-        draw_sprite(fb, nf, px + ps_w - 18, py + (int32_t)ps->h - 5);
+        uint32_t nf_off = (g.frame & 2u) ? 0u : (NITRO_2_ADDR - NITRO_1_ADDR);
+        draw_atlas(HS_NITRO, nf_off, px + 10, py + (int32_t)ps->h - 5);
+        draw_atlas(HS_NITRO, nf_off, px + ps_w - 18, py + (int32_t)ps->h - 5);
     }
 
     for (int idx = behind_from; idx < num_rivals; idx++) {
-        draw_rival(fb, &g.rivals[order[idx]], cam_z, rbot);
+        draw_rival(&g.rivals[order[idx]], cam_z, rbot);
     }
 
     /* Driver speech bubble */
     if (g.bubble_timer > 0) {
-        draw_member(fb, &BUBBLE_FIRST,
-                    (g.bubble_id & 3u) * ATLAS_STEP(BUBBLE_WAY_ADDR, BUBBLE_GO_ADDR),
-                    px + (ps_w >> 1) - (BUBBLE_GO_WIDTH >> 1),
-                    py - (int32_t)BUBBLE_GO_HEIGHT + 2);
+        draw_atlas(HS_BUBBLE,
+                   (g.bubble_id & 3u) * (BUBBLE_WAY_ADDR - BUBBLE_GO_ADDR),
+                   px + (ps_w >> 1) - (BUBBLE_GO_WIDTH >> 1),
+                   py - (int32_t)BUBBLE_GO_HEIGHT + 2);
     }
 
-    render_hud_side(fb);
-    if (g.state == STATE_RACE) render_warning(fb);
+    render_hud_bottom();
+    if (g.state == STATE_RACE) render_warning();
 
     if (g.state == STATE_COUNT) {
-        render_countdown(fb);
+        render_countdown();
     } else if (g.state == STATE_FINISH) {
-        render_finish_overlay(fb);
+        render_finish_overlay();
     } else if (g.state == STATE_PAUSE) {
-        render_pause_overlay(fb);
+        render_pause_overlay();
     }
 }
 
 void render_frame(uint32_t fb) {
+    g_fb = fb;
     g_last_pal = 0xFFFFFFFFu;
     g_last_buf_addr = 0xFFFFFFFFu;
     g_last_buf_len  = 0u;
 
     if (g.state == STATE_TITLE) {
-        render_title(fb);
+        render_title();
     } else if (g.state == STATE_FINISH && g.count_timer == 0) {
-        render_results(fb);
+        render_results();
     } else {
         render_race(fb);
     }

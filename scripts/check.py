@@ -215,9 +215,13 @@ def make_scenes() -> list[dict]:
 
 
 def find_chrome() -> str:
-    for name in ("google-chrome", "google-chrome-stable", "chromium"):
+    for name in ("google-chrome", "google-chrome-stable", "chromium", "chrome"):
         if shutil.which(name):
             return name
+    for win in (r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"):
+        if os.path.isfile(win):
+            return win
     raise RuntimeError("Google Chrome/Chromium não encontrado")
 
 
@@ -316,7 +320,8 @@ def main() -> int:
         for s in shots:
             im = Image.frombytes("RGB", (320, 180), base64.b64decode(s["rgb"]))
             # O contador de FPS depende do tempo e fica fora da comparação.
-            im.paste((0, 0, 0), (294, 4, 316, 17) if s["name"].startswith("titulo") else (294, 24, 316, 37))
+            top_fps = s["name"].startswith("titulo") or s["name"] == "resultado"
+            im.paste((0, 0, 0), (294, 4, 316, 17) if top_fps else (294, 164, 316, 177))
             if s["fault"]:
                 fails.append(f"cena {s['name']}: {s['fault']}")
             if args.save_scenes:

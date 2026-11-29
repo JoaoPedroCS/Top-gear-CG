@@ -58,7 +58,7 @@ def main() -> None:
 
     out_bin = DIST_DIR / "topgear-linux"
     game_c = ("main.c", "track.c", "physics.c", "render.c")
-    game_h = ("game.h", "track.h", "music.h", "generated_assets.h", "atlas.h", "riscplay_audio.h")
+    game_h = ("game.h", "track.h", "track_maps.h", "music.h", "generated_assets.h", "atlas.h", "riscplay_audio.h")
 
     with tempfile.TemporaryDirectory(prefix="topgear-native-") as tmp:
         tmp_dir = Path(tmp)

@@ -191,6 +191,32 @@
     "car_blue_w11.png",
     "car_blue_w7.png"
    ]
+  },
+  {
+   "name": "bigdig",
+   "align": "left",
+   "members": [
+    "bigdig_0.png",
+    "bigdig_1.png",
+    "bigdig_2.png",
+    "bigdig_3.png",
+    "bigdig_4.png",
+    "bigdig_5.png",
+    "bigdig_6.png",
+    "bigdig_7.png",
+    "bigdig_8.png",
+    "bigdig_9.png"
+   ]
+  },
+  {
+   "name": "maps",
+   "align": "left",
+   "members": [
+    "map_usa.png",
+    "map_bra.png",
+    "map_jpn.png",
+    "map_ita.png"
+   ]
   }
  ]
 }

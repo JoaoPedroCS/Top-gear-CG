@@ -55,7 +55,7 @@
     "hz_ita_5.png",
     "hz_ita_6.png",
     "hz_ita_7.png",
-    "fuel_gauge.png",
+    "hud_fuel.png",
     "sign_near.png",
     "car_red_w41.png",
     "car_red_w28.png",
@@ -113,6 +113,12 @@
     "atlas_trees_jpn.png",
     "tree_near_ita.png",
     "atlas_trees_ita.png",
-    "atlas_signs.png"
+    "atlas_signs.png",
+    "hud_speedo_0.png",
+    "hud_speedo_1.png",
+    "hud_gears.png",
+    "atlas_bigdig.png",
+    "atlas_maps.png",
+    "hud_dots.png"
   ]
 }
